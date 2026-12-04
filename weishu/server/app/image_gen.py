@@ -93,7 +93,7 @@ def _build_sequential_prompt(
         lines.append(f"第{i}张：{scene}")
     lines.append(
         "要求：五官发型服装年龄前后一致；手绘绘本水彩风、圆脸腮红；"
-        "每张只突出一个主动作与一盏主光；近景主体占大半；适合手机竖图；画面安静无
+        "每张只突出一个主动作与一盏主光；近景主体占大半；适合手机竖图；画面安静。"
     )
     text = "\n".join(lines)
     # API 限约 5000 字
