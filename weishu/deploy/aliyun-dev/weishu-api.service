@@ -1,0 +1,20 @@
+[Unit]
+Description=Weishu (微述) API · aliyun-dev
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/ai_work/weishu/server
+Environment=PYTHONUNBUFFERED=1
+# .env 位于 /opt/ai_work/weishu/.env（server/app/config.py 向上两级）
+# SQLite + BackgroundTasks：保持单 worker，避免任务/库竞争
+ExecStart=/opt/ai_work/weishu/server/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 7104 --workers 1
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

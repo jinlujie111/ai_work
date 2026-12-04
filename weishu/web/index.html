@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+  <meta name="theme-color" content="#e7ece7" />
+  <title>微述 · 一句话，成一组图</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="static/styles.css" />
+</head>
+<body data-finesse="h5-a1-sage-ledger-2026-12-04" data-public-base="/ai_work/weishu">
+  <div class="phone">
+    <header class="status" aria-hidden="true">
+      <span class="status-time" id="status-time">9:41</span>
+      <span class="status-icons">微述</span>
+    </header>
+
+    <div id="run-strip" class="run-strip idle" role="status">
+      <span class="run-dot" aria-hidden="true"></span>
+      <div class="run-copy">
+        <strong id="run-title">就绪</strong>
+        <span id="run-sub">写一句灵感，生成可发抖音/头条的图文组</span>
+      </div>
+    </div>
+
+    <div id="app">
+      <header class="top">
+        <div class="brand-block">
+          <div class="brand">微述</div>
+          <p class="tagline">一句话，成一组图</p>
+        </div>
+        <button type="button" id="btn-token" class="icon-btn" aria-label="访问令牌">令牌</button>
+      </header>
+
+      <main>
+        <section id="view-home" class="view">
+          <label class="field">
+            <span>灵感</span>
+            <textarea id="inspiration" rows="5" placeholder="例：小时候爸深夜带回甘蔗，当了爸爸后我才懂…"></textarea>
+          </label>
+          <button type="button" id="btn-create" class="primary block">生成故事</button>
+
+          <div class="list-head">
+            <span>最近作品</span>
+          </div>
+          <ul id="work-list" class="work-list"></ul>
+          <p id="list-empty" class="empty-hint hidden">还没有作品。上面写一句真实小事即可。</p>
+        </section>
+
+        <section id="view-work" class="view hidden">
+          <button type="button" id="btn-back" class="ghost back">← 返回列表</button>
+
+          <div class="pipe" id="work-pipe" aria-label="流程进度">
+            <span data-step="story">故事</span>
+            <span data-step="cards">分镜</span>
+            <span data-step="publish">发布</span>
+          </div>
+
+          <div class="status-row">
+            <span id="work-status" class="pill">—</span>
+            <span id="work-progress" class="muted"></span>
+          </div>
+          <p id="work-error" class="error hidden"></p>
+
+          <div id="panel-story" class="panel hidden">
+            <div class="panel-kicker">待你确认的故事</div>
+            <h2 id="story-title"></h2>
+            <pre id="story-body" class="story"></pre>
+            <div id="story-topics" class="topics"></div>
+            <div class="actions desk-actions" id="story-actions">
+              <button type="button" id="btn-approve-story" class="primary">通过并分镜出图</button>
+              <button type="button" id="btn-reject-story" class="danger">打回重写</button>
+              <button type="button" id="btn-regen-story" class="ghost">仅重写故事</button>
+            </div>
+          </div>
+
+          <div id="panel-cards" class="panel hidden">
+            <div class="panel-kicker">图文成片</div>
+            <div class="cards-meta">
+              <span id="cards-count"></span>
+            </div>
+            <div id="cards-scroller" class="cards-scroller"></div>
+            <div class="actions desk-actions" id="cards-actions">
+              <button type="button" id="btn-approve-cards" class="primary">图文通过，做发布包</button>
+              <button type="button" id="btn-regen-cards" class="ghost">整组分镜重来</button>
+            </div>
+          </div>
+
+          <div id="panel-publish" class="panel hidden">
+            <div class="panel-kicker">半自动发布</div>
+            <h2>素材已就绪</h2>
+            <p class="muted">下载 ZIP，到抖音图文 / 头条微头条手动确认发出。</p>
+            <div class="actions desk-actions" id="publish-actions">
+              <button type="button" id="btn-copy-title" class="primary">复制标题</button>
+              <button type="button" id="btn-copy-body" class="primary">复制正文</button>
+              <a id="btn-download-zip" class="button" href="#">下载 ZIP</a>
+            </div>
+            <ol class="checklist">
+              <li>抖音：发布 → 图文 → 按序上传 JPG → 粘贴文案 → 勾选 AI 声明（如需）→ 发布</li>
+              <li>头条：发微头条 → 按序加图 → 粘贴正文 → 发布</li>
+              <li>两端错开时段，文案可改一词降低重复</li>
+            </ol>
+            <button type="button" id="btn-done" class="ghost block">标记已发布完成</button>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <nav id="thumbbar" class="thumbbar hidden" aria-label="主操作">
+      <div class="thumbbar-inner" id="thumbbar-inner"></div>
+    </nav>
+    <div class="home-ind" aria-hidden="true"></div>
+  </div>
+
+  <dialog id="token-dialog">
+    <form method="dialog" id="token-form">
+      <h3>访问令牌</h3>
+      <p class="muted">与服务器 <code>WEISHU_TOKEN</code> 一致</p>
+      <input id="token-input" type="password" autocomplete="current-password" placeholder="粘贴令牌" />
+      <div class="actions">
+        <button value="cancel" class="ghost">取消</button>
+        <button value="ok" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="static/app.js"></script>
+</body>
+</html>

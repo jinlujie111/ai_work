@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+import json
+import zipfile
+from pathlib import Path
+
+from .config import WORKS_DIR
+from .models import Work
+
+PUBLISH_README = """# 微述发文步骤（半自动）
+
+本包已按顺序排好图片。请在手机上打开抖音 / 今日头条 App，手动确认发布。
+
+## 通用准备
+
+1. 在微述 H5 点「复制标题」「复制正文」（或从本包 `meta.json` 读取）。
+2. 确认图片顺序：`01.jpg` → `NN.jpg`。
+3. 若平台要求，勾选「AI 生成」声明（文案见 meta.ai_disclosure）。
+
+## 抖音（图文）
+
+1. 打开抖音 → 发布 → 选择「图文」。
+2. 按序号多选上传本目录全部 JPG。
+3. 粘贴标题与正文；可加话题（meta.topics）。
+4. 预览无误后点发布。
+
+## 今日头条（微头条）
+
+1. 打开今日头条 → 发微头条。
+2. 按序添加图片，粘贴正文（标题可放首行）。
+3. 注意平台「可能包含故事情节」提示；如需勾选 AI 声明请勾选。
+4. 预览后发布。
+
+## 注意
+
+- 本工具不自动登录、不模拟点击，避免封号。
+- 同一组素材建议抖音与头条错开时段，文案可微调一句避免完全重复判定。
+"""
+
+
+def work_dir(work_id: int) -> Path:
+    path = WORKS_DIR / str(work_id)
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def cards_dir(work_id: int) -> Path:
+    path = work_dir(work_id) / "cards"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def build_publish_zip(work: Work) -> Path:
+    root = work_dir(work.id)
+    publish = root / "publish"
+    publish.mkdir(parents=True, exist_ok=True)
+
+    # 清理旧 jpg
+    for old in publish.glob("*.jpg"):
+        old.unlink(missing_ok=True)
+
+    cards = work.get_cards()
+    copied = 0
+    for card in cards:
+        idx = int(card.get("index") or 0)
+        src_name = card.get("composed_path") or card.get("image_path")
+        if not src_name:
+            continue
+        src = Path(src_name)
+        if not src.is_absolute():
+            src = root / src_name
+        if not src.exists():
+            # 兼容相对 cards/xx
+            alt = cards_dir(work.id) / Path(src_name).name
+            if alt.exists():
+                src = alt
+            else:
+                continue
+        dest = publish / f"{idx:02d}.jpg"
+        # 统一转存为 jpg 文件名；若已是 jpg 直接复制字节
+        dest.write_bytes(src.read_bytes())
+        copied += 1
+
+    meta = {
+        "id": work.id,
+        "title": work.title,
+        "story": work.story,
+        "topics": work.get_topics(),
+        "inspiration": work.inspiration,
+        "card_count": copied,
+        "ai_disclosure": "本内容含 AI 辅助生成的文案与插画，请按平台要求声明。",
+        "caption_join": "\n\n".join(
+            str(c.get("caption") or "").strip() for c in cards if c.get("caption")
+        ),
+    }
+    (publish / "meta.json").write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (publish / "README_发文步骤.md").write_text(PUBLISH_README, encoding="utf-8")
+
+    zip_path = root / "publish.zip"
+    if zip_path.exists():
+        zip_path.unlink()
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for f in sorted(publish.iterdir()):
+            zf.write(f, arcname=f.name)
+    return zip_path
