@@ -416,8 +416,20 @@
         ${imgSrc ? "" : `<div class="cap">${escapeHtml(c.caption || "")}</div>`}
         <div class="row">
           <span class="idx">#${c.index} · ${escapeHtml(imgSrc ? "ready" : c.status || "")}</span>
+          <button type="button" class="ghost prompt" data-index="${c.index}" ${regenDisabled}>提示词</button>
           <button type="button" class="ghost regen" data-index="${c.index}" ${regenDisabled}>重画</button>
         </div>`;
+      el.querySelector(".prompt").onclick = async () => {
+        if (generating) {
+          alert("整组出图进行中，请稍候再查看提示词");
+          return;
+        }
+        try {
+          await openPromptDialog(c.index);
+        } catch (e) {
+          alert(e.message);
+        }
+      };
       el.querySelector(".regen").onclick = async () => {
         if (generating) {
           alert("整组出图进行中，请等全部完成后再单卡重画");
@@ -449,6 +461,47 @@
       alert("已复制");
     }
   }
+
+  async function openPromptDialog(index) {
+    const data = await api(`/api/works/${currentId}/cards/${index}/prompt`);
+    $("prompt-card-index").value = String(index);
+    $("prompt-title").textContent = `第 ${index} 张 · 出图提示词`;
+    $("prompt-scene").value = data.scene || "";
+    $("prompt-final").value = data.final_prompt || "";
+    $("prompt-dialog").showModal();
+  }
+
+  $("btn-prompt-copy").onclick = () => copyText($("prompt-final").value || "");
+  $("btn-prompt-preview").onclick = async () => {
+    try {
+      const scene = $("prompt-scene").value.trim();
+      const packed = await api("/api/prompts/preview", {
+        method: "POST",
+        body: JSON.stringify({ scene, characters: (currentWork && currentWork.characters) || "" }),
+      });
+      $("prompt-final").value = packed.final_prompt || "";
+    } catch (e) {
+      alert(e.message);
+    }
+  };
+  $("btn-prompt-save-regen").onclick = async () => {
+    const index = Number($("prompt-card-index").value || 0);
+    if (!index) return;
+    try {
+      await api(`/api/works/${currentId}/cards/${index}/prompt`, {
+        method: "PUT",
+        body: JSON.stringify({
+          scene_prompt: $("prompt-scene").value,
+          final_prompt: $("prompt-final").value,
+        }),
+      });
+      $("prompt-dialog").close();
+      await api(`/api/works/${currentId}/cards/${index}/regen`, { method: "POST" });
+      await refreshWork(currentId, false);
+    } catch (e) {
+      alert(e.message);
+    }
+  };
 
   function tickClock() {
     const el = $("status-time");

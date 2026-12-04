@@ -128,6 +128,10 @@ async def _render_one_card(work_id: int, card: dict, *, characters: str = "") ->
     raw_path = cdir / f"{idx:02d}_raw.png"
     prompt = str(card.get("scene_prompt") or card.get("image_prompt") or "")
     caption = str(card.get("caption") or "")
+    action = str(card.get("action") or "")
+    mood = str(card.get("mood") or "")
+    composition = str(card.get("composition") or "")
+    final_override = str(card.get("final_prompt") or "").strip() or None
     # 重画非首卡时用第 1 张 raw 作定妆参考
     ref1 = cards_dir(work_id) / "01_raw.png"
     refs = [ref1] if idx != 1 and ref1.exists() else []
@@ -139,7 +143,11 @@ async def _render_one_card(work_id: int, card: dict, *, characters: str = "") ->
                 prompt,
                 raw_path,
                 characters=characters,
+                action=action,
+                mood=mood,
+                composition=composition,
                 ref_image_paths=refs or None,
+                final_prompt_override=final_override,
             )
         else:
             await image_gen.generate_placeholder(prompt, raw_path, caption=caption)

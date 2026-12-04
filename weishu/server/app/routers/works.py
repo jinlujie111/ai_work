@@ -8,7 +8,9 @@ from sqlalchemy.orm import Session
 from ..auth import require_token
 from ..db import get_db
 from ..models import Work, utcnow
-from ..schemas import CreateWorkBody, RejectBody, WorkListOut, WorkOut
+from .. import prompts as prompt_sys
+from ..image_gen import compose_card_prompt
+from ..schemas import CreateWorkBody, RejectBody, UpdateCardPromptBody, WorkListOut, WorkOut
 from ..service import (
     prepare_publish,
     run_generate_cards,
@@ -133,6 +135,72 @@ async def generate_cards(
     work.error_message = ""
     db.commit()
     bg.add_task(run_generate_cards, work.id, with_images=with_images)
+    db.refresh(work)
+    return WorkOut.from_orm_work(work)
+
+
+@router.get("/{work_id}/cards/{index}/prompt")
+def get_card_prompt(work_id: int, index: int, db: Session = Depends(get_db)) -> dict:
+    work = _get_work(db, work_id)
+    card = next((c for c in work.get_cards() if int(c.get("index") or 0) == index), None)
+    if not card:
+        raise HTTPException(404, "卡片不存在")
+    scene = str(card.get("scene_prompt") or card.get("image_prompt") or "")
+    packed = compose_card_prompt(
+        characters=work.characters or "",
+        scene=scene,
+        action=str(card.get("action") or ""),
+        mood=str(card.get("mood") or ""),
+        composition=str(card.get("composition") or ""),
+    )
+    if str(card.get("final_prompt") or "").strip():
+        packed["final_prompt"] = str(card.get("final_prompt")).strip()
+        packed["final_prompt_overridden"] = True
+    else:
+        packed["final_prompt_overridden"] = False
+    packed["index"] = index
+    packed["caption"] = str(card.get("caption") or "")
+    return packed
+
+
+@router.put("/{work_id}/cards/{index}/prompt", response_model=WorkOut)
+def update_card_prompt(
+    work_id: int,
+    index: int,
+    body: UpdateCardPromptBody,
+    db: Session = Depends(get_db),
+) -> WorkOut:
+    work = _get_work(db, work_id)
+    if work.status == "cards_generating":
+        raise HTTPException(400, "整组出图中，请稍候再改提示词")
+    cards = work.get_cards()
+    found = False
+    for c in cards:
+        if int(c.get("index") or 0) != index:
+            continue
+        found = True
+        if body.scene_prompt is not None:
+            c["scene_prompt"] = body.scene_prompt.strip()
+        if body.image_prompt is not None:
+            c["image_prompt"] = body.image_prompt.strip()
+            if body.scene_prompt is None:
+                c["scene_prompt"] = body.image_prompt.strip()
+        if body.action is not None:
+            c["action"] = body.action.strip()
+        if body.mood is not None:
+            c["mood"] = body.mood.strip()
+        if body.composition is not None:
+            c["composition"] = body.composition.strip()
+        if body.final_prompt is not None:
+            c["final_prompt"] = body.final_prompt.strip()
+        if body.caption is not None:
+            c["caption"] = body.caption.strip()
+        break
+    if not found:
+        raise HTTPException(404, "卡片不存在")
+    work.set_cards(cards)
+    work.updated_at = utcnow()
+    db.commit()
     db.refresh(work)
     return WorkOut.from_orm_work(work)
 

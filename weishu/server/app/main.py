@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import WORKS_DIR, get_settings
 from .db import init_db
-from .routers import works
+from .routers import prompts, works
 
 logger = logging.getLogger("weishu")
 
@@ -51,6 +51,7 @@ app.add_middleware(
 )
 
 app.include_router(works.router)
+app.include_router(prompts.router)
 
 WORKS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/media/works", StaticFiles(directory=str(WORKS_DIR)), name="media_works")

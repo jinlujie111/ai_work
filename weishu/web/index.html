@@ -126,6 +126,28 @@
     </form>
   </dialog>
 
+  <dialog id="prompt-dialog">
+    <form method="dialog" id="prompt-form" class="prompt-form">
+      <h3 id="prompt-title">出图提示词</h3>
+      <p class="muted">三层中文画风自动组合；可改场景或整段最终提示词后重画。</p>
+      <label class="field">
+        <span>场景描述</span>
+        <textarea id="prompt-scene" rows="3"></textarea>
+      </label>
+      <label class="field">
+        <span>最终组合提示词</span>
+        <textarea id="prompt-final" rows="10"></textarea>
+      </label>
+      <input type="hidden" id="prompt-card-index" value="" />
+      <div class="actions">
+        <button type="button" id="btn-prompt-copy" class="ghost">复制</button>
+        <button type="button" id="btn-prompt-preview" class="ghost">按场景重算</button>
+        <button value="cancel" class="ghost">关闭</button>
+        <button type="button" id="btn-prompt-save-regen" class="primary">保存并重画</button>
+      </div>
+    </form>
+  </dialog>
+
   <script src="static/app.js"></script>
 </body>
 </html>

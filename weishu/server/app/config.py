@@ -29,8 +29,11 @@ class Settings(BaseSettings):
     llm_provider: str = "minimax"
     llm_model: str = ""
     llm_temperature: float = 0.7
-    llm_max_tokens: int = 4096
-    llm_timeout: int = 90
+    # 默认输出额度；MiniMax 等推理模型会把 reasoning 算进额度，过小会 finish_reason=length
+    llm_max_tokens: int = 8192
+    # 分镜 JSON（多卡 image_prompt）单独抬高，避免被推理挤爆
+    llm_split_max_tokens: int = 24576
+    llm_timeout: int = 120
 
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com/v1"
@@ -51,8 +54,8 @@ class Settings(BaseSettings):
     image_provider: str = "wanx"
     # 默认 wan2.7-image：组图+参考图，角色更稳；旧款 wanx2.1-t2i-turbo 仍可用
     wanx_model: str = "wan2.7-image"
-    # wan2.7 用 1K/2K；旧 wanx 用 1024*1024
-    wanx_size: str = "2K"
+    # 产品默认 1080*1350（4:5）。若 wan2.7 网关拒收像素尺寸，可改回 2K
+    wanx_size: str = "1080*1350"
     dashscope_api_key: str = ""
     dashscope_base_url: str = "https://dashscope.aliyuncs.com/api/v1"
     # sequential | single（wan2.7 默认组图；旧模型自动 single）
@@ -60,12 +63,8 @@ class Settings(BaseSettings):
     sequential_batch_size: int = 12
     image_timeout: int = 360
 
-    image_style_prefix: str = (
-        "手绘绘本插画，柔和水彩晕染与轻排线阴影，线稿干净略稚拙，"
-        "人物偏Q版简笔：圆脸点眼小鼻、两颊明显腮红，禁止二次元精致大眼、禁止写实摄影、禁止3D，"
-        "怀旧生活场景（乡村院落/老屋/家常室内均可），色调偏暖土黄与米绿，夜景配深蓝天空与柔月光，"
-        "近景情绪构图，主体占画面大半，空气安静有生活气；画面内不要出现任何文字字幕水印，竖构图，"
-    )
+    # 兼容旧配置名；实际出图风格以 app.prompts 三层中文体系为准
+    image_style_prefix: str = ""
 
     card_min: int = 10
     card_max: int = 18

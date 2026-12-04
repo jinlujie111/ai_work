@@ -530,7 +530,15 @@ dialog h3 {
   margin: 0 0 6px;
   font-family: var(--display);
 }
-dialog .actions { justify-content: flex-end; }
+dialog .actions { justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.prompt-form textarea {
+  width: 100%;
+  font-size: 12px;
+  line-height: 1.45;
+  min-height: 72px;
+}
+.card-item .row { gap: 6px; flex-wrap: wrap; }
+.card-item .row .ghost { font-size: 12px; padding: 4px 8px; }
 code { font-size: 0.85em; color: var(--accent); }
 
 body.has-thumb #app {

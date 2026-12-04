@@ -9,6 +9,7 @@ import httpx
 from PIL import Image
 
 from .config import get_settings
+from . import prompts as prompt_sys
 
 logger = logging.getLogger("weishu.image")
 
@@ -22,10 +23,18 @@ def uses_wan27(model: str | None = None) -> bool:
     return m.startswith("wan2.7") or m.startswith("wan2.6-image")
 
 
+def resolve_image_size() -> str:
+    """默认 1080*1350（4:5）。wan2.7 若只认 1K/2K 可由配置覆盖。"""
+    settings = get_settings()
+    size = (settings.wanx_size or "").strip()
+    if not size:
+        return "1080*1350"
+    return size
+
+
 def _file_to_data_url(path: Path) -> str:
     """万相参考图不支持透明通道，统一转 JPEG base64。"""
     img = Image.open(path).convert("RGB")
-    # 过大则缩小，避免超 20MB
     w, h = img.size
     max_side = 1536
     if max(w, h) > max_side:
@@ -63,11 +72,9 @@ def _extract_image_urls(data: dict) -> list[str]:
                 urls.append(img.strip())
             elif isinstance(img, dict) and img.get("url"):
                 urls.append(str(img["url"]).strip())
-    # 兼容旧 results
     for r in output.get("results") or []:
         if isinstance(r, dict) and r.get("url"):
             urls.append(str(r["url"]).strip())
-    # 去重保序
     seen: set[str] = set()
     out: list[str] = []
     for u in urls:
@@ -77,27 +84,21 @@ def _extract_image_urls(data: dict) -> list[str]:
     return out
 
 
-def _build_sequential_prompt(
+def compose_card_prompt(
     *,
     characters: str,
-    scenes: list[str],
-    style_prefix: str,
-) -> str:
-    lines = [
-        f"{style_prefix}同一组角色与画风必须全程一致。",
-        f"人物定妆（务必遵守）：{characters or '保持主要人物外貌服装年龄一致'}",
-        "父亲若出现：中年人，禁止白发苍苍老翁形象。",
-        f"请生成连贯组图共 {len(scenes)} 张，按下列顺序，不要在画面中写任何文字或字幕：",
-    ]
-    for i, scene in enumerate(scenes, start=1):
-        lines.append(f"第{i}张：{scene}")
-    lines.append(
-        "要求：五官发型服装年龄前后一致；手绘绘本水彩风、圆脸腮红；"
-        "每张只突出一个主动作与一盏主光；近景主体占大半；适合手机竖图；画面安静。"
+    scene: str,
+    action: str = "",
+    mood: str = "",
+    composition: str = "",
+) -> dict:
+    return prompt_sys.build_image_prompt(
+        characters=characters,
+        scene=scene,
+        action=action,
+        mood=mood,
+        composition=composition or "",
     )
-    text = "\n".join(lines)
-    # API 限约 5000 字
-    return text[:4800]
 
 
 async def generate_sequential_images(
@@ -107,7 +108,7 @@ async def generate_sequential_images(
     dest_paths: list[Path],
     ref_image_paths: list[Path] | None = None,
 ) -> list[Path]:
-    """wan2.7 组图：一次最多约 12 张。返回成功写入的 dest_paths（可能少于请求数）。"""
+    """wan2.7 组图：一次最多约 12 张。"""
     if len(scenes) != len(dest_paths):
         raise ImageGenError("scenes 与 dest_paths 数量不一致")
     if not scenes:
@@ -118,11 +119,8 @@ async def generate_sequential_images(
     if not key:
         raise ImageGenError("未配置 DASHSCOPE_API_KEY / QWEN_API_KEY")
 
-    model = settings.wanx_model
-    style = settings.image_style_prefix
-    text = _build_sequential_prompt(
-        characters=characters, scenes=scenes, style_prefix=style
-    )
+    packed = prompt_sys.build_sequential_prompt(characters=characters, scenes=scenes)
+    text = packed["final_prompt"]
     content: list[dict] = [{"text": text}]
     for p in ref_image_paths or []:
         if p.exists():
@@ -130,17 +128,17 @@ async def generate_sequential_images(
 
     base = settings.dashscope_base_url.rstrip("/")
     url = f"{base}/services/aigc/multimodal-generation/generation"
-    size = settings.wanx_size
-    if "*" in size:
-        size = "2K"
+    size = resolve_image_size()
+    # wan2.7 文档常用 1K/2K；若配置了像素尺寸则原样传
     body = {
-        "model": model,
+        "model": settings.wanx_model,
         "input": {"messages": [{"role": "user", "content": content}]},
         "parameters": {
             "enable_sequential": True,
             "n": min(12, len(scenes)),
             "size": size,
             "watermark": False,
+            "negative_prompt": prompt_sys.NEGATIVE_PROMPT,
         },
     }
     headers = {
@@ -151,11 +149,13 @@ async def generate_sequential_images(
     timeout = httpx.Timeout(connect=30, read=settings.image_timeout, write=60, pool=30)
     async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.post(url, headers=headers, json=body)
+        if resp.status_code >= 400 and "negative_prompt" in (resp.text or "").lower():
+            body["parameters"].pop("negative_prompt", None)
+            resp = await client.post(url, headers=headers, json=body)
         if resp.status_code >= 400:
             raise ImageGenError(f"组图失败: {resp.status_code} {resp.text[:500]}")
         data = resp.json()
 
-    # 若返回异步 task_id，则轮询
     output = data.get("output") or {}
     task_id = output.get("task_id")
     if task_id and not _extract_image_urls(data):
@@ -198,9 +198,13 @@ async def generate_image(
     dest: Path,
     *,
     characters: str = "",
+    action: str = "",
+    mood: str = "",
+    composition: str = "",
     ref_image_paths: list[Path] | None = None,
+    final_prompt_override: str | None = None,
 ) -> Path:
-    """单张出图：wan2.7 走 multimodal；旧 wanx 走异步 text2image。"""
+    """单张出图。prompt 视为「具体场景描述」；风格三层由系统组合。"""
     settings = get_settings()
     key = settings.dashscope_key()
     if not key:
@@ -208,9 +212,24 @@ async def generate_image(
 
     if uses_wan27():
         return await _generate_wan27_single(
-            prompt, dest, characters=characters, ref_image_paths=ref_image_paths
+            prompt,
+            dest,
+            characters=characters,
+            action=action,
+            mood=mood,
+            composition=composition,
+            ref_image_paths=ref_image_paths,
+            final_prompt_override=final_prompt_override,
         )
-    return await _generate_wanx_legacy(prompt, dest)
+    return await _generate_wanx_legacy(
+        prompt,
+        dest,
+        characters=characters,
+        action=action,
+        mood=mood,
+        composition=composition,
+        final_prompt_override=final_prompt_override,
+    )
 
 
 async def _generate_wan27_single(
@@ -218,18 +237,22 @@ async def _generate_wan27_single(
     dest: Path,
     *,
     characters: str = "",
+    action: str = "",
+    mood: str = "",
+    composition: str = "",
     ref_image_paths: list[Path] | None = None,
+    final_prompt_override: str | None = None,
 ) -> Path:
     settings = get_settings()
     key = settings.dashscope_key()
-    style = settings.image_style_prefix
-    full = (
-        f"{style}"
-        f"人物定妆：{characters or '保持人物一致'}。"
-        "父亲若出现：中年人，禁止白发苍苍老翁。"
-        f"画面：{prompt}。"
-        "不要出现文字或字幕条，竖构图，手绘绘本水彩、圆脸腮红近景。"
-    )[:4800]
+    packed = compose_card_prompt(
+        characters=characters,
+        scene=prompt,
+        action=action,
+        mood=mood,
+        composition=composition,
+    )
+    full = (final_prompt_override or packed["final_prompt"])[:4800]
     content: list[dict] = [{"text": full}]
     for p in ref_image_paths or []:
         if p.exists():
@@ -237,9 +260,7 @@ async def _generate_wan27_single(
 
     base = settings.dashscope_base_url.rstrip("/")
     url = f"{base}/services/aigc/multimodal-generation/generation"
-    size = settings.wanx_size
-    if "*" in size:
-        size = "2K"
+    size = resolve_image_size()
     body = {
         "model": settings.wanx_model,
         "input": {"messages": [{"role": "user", "content": content}]},
@@ -248,6 +269,7 @@ async def _generate_wan27_single(
             "size": size,
             "watermark": False,
             "thinking_mode": False,
+            "negative_prompt": prompt_sys.NEGATIVE_PROMPT,
         },
     }
     headers = {
@@ -257,6 +279,9 @@ async def _generate_wan27_single(
     timeout = httpx.Timeout(connect=30, read=settings.image_timeout, write=60, pool=30)
     async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.post(url, headers=headers, json=body)
+        if resp.status_code >= 400 and "negative_prompt" in (resp.text or "").lower():
+            body["parameters"].pop("negative_prompt", None)
+            resp = await client.post(url, headers=headers, json=body)
         if resp.status_code >= 400:
             raise ImageGenError(f"生图失败: {resp.status_code} {resp.text[:400]}")
         data = resp.json()
@@ -273,10 +298,26 @@ async def _generate_wan27_single(
     return dest
 
 
-async def _generate_wanx_legacy(prompt: str, dest: Path) -> Path:
+async def _generate_wanx_legacy(
+    prompt: str,
+    dest: Path,
+    *,
+    characters: str = "",
+    action: str = "",
+    mood: str = "",
+    composition: str = "",
+    final_prompt_override: str | None = None,
+) -> Path:
     settings = get_settings()
     key = settings.dashscope_key()
-    full_prompt = f"{settings.image_style_prefix}{prompt}".strip()
+    packed = compose_card_prompt(
+        characters=characters,
+        scene=prompt,
+        action=action,
+        mood=mood,
+        composition=composition,
+    )
+    full_prompt = (final_prompt_override or packed["final_prompt"]).strip()
     base = settings.dashscope_base_url.rstrip("/")
     create_url = f"{base}/services/aigc/text2image/image-synthesis"
     headers = {
@@ -284,13 +325,20 @@ async def _generate_wanx_legacy(prompt: str, dest: Path) -> Path:
         "Content-Type": "application/json",
         "X-DashScope-Async": "enable",
     }
+    size = resolve_image_size()
     body = {
         "model": settings.wanx_model,
-        "input": {"prompt": full_prompt},
-        "parameters": {"size": settings.wanx_size, "n": 1},
+        "input": {
+            "prompt": full_prompt,
+            "negative_prompt": prompt_sys.NEGATIVE_PROMPT,
+        },
+        "parameters": {"size": size, "n": 1},
     }
     async with httpx.AsyncClient(timeout=60) as client:
         resp = await client.post(create_url, headers=headers, json=body)
+        if resp.status_code >= 400 and "negative_prompt" in (resp.text or "").lower():
+            body["input"].pop("negative_prompt", None)
+            resp = await client.post(create_url, headers=headers, json=body)
         if resp.status_code >= 400:
             raise ImageGenError(f"创建生图任务失败: {resp.status_code} {resp.text[:300]}")
         data = resp.json()
@@ -314,7 +362,7 @@ async def _generate_wanx_legacy(prompt: str, dest: Path) -> Path:
 
 async def generate_placeholder(prompt: str, dest: Path, caption: str = "") -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    img = Image.new("RGB", (1024, 1024), (245, 236, 220))
+    img = Image.new("RGB", (1080, 1350), (245, 236, 220))
     from PIL import ImageDraw, ImageFont
 
     draw = ImageDraw.Draw(img)
@@ -324,9 +372,9 @@ async def generate_placeholder(prompt: str, dest: Path, caption: str = "") -> Pa
     except OSError:
         font = ImageFont.load_default()
         small = font
-    draw.rectangle((40, 40, 984, 984), outline=(180, 140, 100), width=4)
+    draw.rectangle((40, 40, 1040, 1310), outline=(180, 140, 100), width=4)
     text = (caption or prompt or "占位图")[:80]
-    draw.multiline_text((80, 420), f"[占位]\n{text}", fill=(90, 60, 40), font=font, spacing=8)
-    draw.text((80, 900), "配置 DASHSCOPE_API_KEY 后可生成真图", fill=(120, 100, 80), font=small)
+    draw.multiline_text((80, 560), f"[占位]\n{text}", fill=(90, 60, 40), font=font, spacing=8)
+    draw.text((80, 1220), "配置 DASHSCOPE_API_KEY 后可生成真图", fill=(120, 100, 80), font=small)
     img.save(dest, format="PNG")
     return dest

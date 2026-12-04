@@ -18,8 +18,19 @@ class CardOut(BaseModel):
     index: int
     caption: str = ""
     image_prompt: str = ""
+    scene_prompt: str = ""
     image_url: str | None = None
     status: str = "pending"
+
+
+class UpdateCardPromptBody(BaseModel):
+    scene_prompt: str | None = None
+    image_prompt: str | None = None
+    action: str | None = None
+    mood: str | None = None
+    composition: str | None = None
+    final_prompt: str | None = None
+    caption: str | None = None
 
 
 class WorkOut(BaseModel):
@@ -48,6 +59,7 @@ class WorkOut(BaseModel):
                     index=int(c.get("index", i + 1)),
                     caption=str(c.get("caption") or ""),
                     image_prompt=str(c.get("image_prompt") or ""),
+                    scene_prompt=str(c.get("scene_prompt") or c.get("image_prompt") or ""),
                     image_url=c.get("image_url"),
                     status=str(c.get("status") or "pending"),
                 )
