@@ -125,6 +125,7 @@ def recompose_work_cards(work_id: int, cards: list[dict], work_root: Path) -> li
     """仅重压字，不重新出图。"""
     cdir = work_root / "cards"
     out: list[dict] = []
+    done = 0
     for card in cards:
         if not isinstance(card, dict):
             continue
@@ -138,7 +139,9 @@ def recompose_work_cards(work_id: int, cards: list[dict], work_root: Path) -> li
         compose_caption(raw, composed, caption)
         card["composed_path"] = f"cards/{idx:02d}.jpg"
         card["image_url"] = f"/media/works/{work_id}/cards/{idx:02d}.jpg"
-        if card.get("status") in {"ready", "text_ready", "failed"} or card.get("image_url"):
-            card["status"] = "ready"
+        card["status"] = "ready"
+        done += 1
         out.append(card)
+    if done == 0:
+        raise ValueError("没有底图可压字（卡片 raw 文件不存在），请先完成出图")
     return out

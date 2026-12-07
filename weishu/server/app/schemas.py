@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+from .publish_pack import cards_dir
 
 
 class CreateWorkBody(BaseModel):
@@ -51,20 +54,33 @@ class WorkOut(BaseModel):
     @classmethod
     def from_orm_work(cls, work: Any) -> WorkOut:
         cards_raw = work.get_cards()
+        cdir = cards_dir(work.id)
         cards: list[CardOut] = []
         for i, c in enumerate(cards_raw):
             if not isinstance(c, dict):
                 continue
             idx = int(c.get("index", i + 1))
+            composed = cdir / f"{idx:02d}.jpg"
+            raw = cdir / f"{idx:02d}_raw.png"
+            # 以磁盘为准：DB 丢了 image_url 但成片还在时也能分享
+            image_url = c.get("image_url") or None
+            if composed.exists():
+                image_url = f"/media/works/{work.id}/cards/{idx:02d}.jpg"
+            raw_image_url = (
+                f"/media/works/{work.id}/cards/{idx:02d}_raw.png" if raw.exists() else None
+            )
+            status = str(c.get("status") or "pending")
+            if image_url and status in {"pending", "text_ready", "failed"}:
+                status = "ready"
             cards.append(
                 CardOut(
                     index=idx,
                     caption=str(c.get("caption") or ""),
                     image_prompt=str(c.get("image_prompt") or ""),
                     scene_prompt=str(c.get("scene_prompt") or c.get("image_prompt") or ""),
-                    image_url=c.get("image_url"),
-                    raw_image_url=f"/media/works/{work.id}/cards/{idx:02d}_raw.png",
-                    status=str(c.get("status") or "pending"),
+                    image_url=image_url,
+                    raw_image_url=raw_image_url,
+                    status=status,
                 )
             )
         return cls(

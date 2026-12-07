@@ -407,23 +407,24 @@
     cards.forEach((c) => {
       const el = document.createElement("article");
       el.className = "card-item";
-      // 审片：旁白永远在上方；插画优先 raw（无顶部横线残影），失败再回退成片
+      // 审片：旁白在上方（HTML）；分享用成片 image_url。预览优先成片，其次 raw。
       const rawSrc = c.raw_image_url ? `${url(c.raw_image_url)}?t=${Date.now()}` : "";
       const composedSrc = c.image_url ? `${url(c.image_url)}?t=${Date.now()}` : "";
-      const imgSrc = rawSrc || composedSrc;
+      const imgSrc = composedSrc || rawSrc;
+      const isReady = !!(c.image_url || c.status === "ready");
       let placeholder = "暂无图";
       if (generating && !imgSrc) placeholder = "排队出图中…";
       else if (c.status === "failed") placeholder = "出图失败，可点重画";
       else if (!imgSrc) placeholder = `暂无图 · ${c.status || ""}`;
       const regenDisabled = generating ? "disabled" : "";
       const imgHtml = imgSrc
-        ? `<img src="${imgSrc}" alt="card ${c.index}" ${rawSrc && composedSrc ? `data-fallback="${composedSrc}"` : ""} />`
+        ? `<img src="${imgSrc}" alt="card ${c.index}" ${composedSrc && rawSrc ? `data-fallback="${rawSrc}"` : ""} />`
         : `<div class="img-placeholder">${escapeHtml(placeholder)}</div>`;
       el.innerHTML = `
         <div class="cap cap-top">${escapeHtml(c.caption || "（暂无旁白）")}</div>
         ${imgHtml}
         <div class="row">
-          <span class="idx">#${c.index} · ${escapeHtml(imgSrc ? "ready" : c.status || "")}</span>
+          <span class="idx">#${c.index} · ${escapeHtml(isReady ? "ready" : c.raw_image_url ? "待压字" : c.status || "")}</span>
           <button type="button" class="ghost prompt" data-index="${c.index}" ${regenDisabled}>提示词</button>
           <button type="button" class="ghost regen" data-index="${c.index}" ${regenDisabled}>重画</button>
         </div>`;
@@ -676,9 +677,22 @@
   $("btn-share-images").onclick = async () => {
     if (!currentWork) return;
     try {
-      const files = await fetchCardImageFiles(currentWork.cards || []);
+      let cards = currentWork.cards || [];
+      let withComposed = cards.filter((c) => c.image_url).length;
+      // 只有底图、还没压成片时：先自动补压旁白再分享
+      if (!withComposed && cards.some((c) => c.raw_image_url)) {
+        await api(`/api/works/${currentId}/cards/recompose`, { method: "POST" });
+        await refreshWork(currentId, false);
+        cards = currentWork.cards || [];
+        withComposed = cards.filter((c) => c.image_url).length;
+      }
+      const files = await fetchCardImageFiles(cards);
       if (!files.length) {
-        alert("没有可分享的图片");
+        alert(
+          withComposed
+            ? "成片下载失败，请下拉刷新后重试"
+            : "还没有可分享的成片。请先出图完成，再点「补压旁白」或「分享/保存图片」。"
+        );
         return;
       }
       if (navigator.canShare && navigator.canShare({ files })) {

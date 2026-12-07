@@ -326,7 +326,8 @@ def recompose_captions(db: Session, work: Work) -> Work:
         raise ValueError("没有卡片可压字")
     updated = recompose_work_cards(work.id, cards, work_dir(work.id))
     work.set_cards(updated)
-    _touch(work, progress=f"已重压旁白 {len(updated)} 张")
+    ready_n = sum(1 for c in updated if isinstance(c, dict) and c.get("image_url"))
+    _touch(work, progress=f"已重压旁白 {ready_n}/{len(updated)} 张")
     db.commit()
     db.refresh(work)
     return work
