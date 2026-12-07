@@ -20,6 +20,7 @@ class CardOut(BaseModel):
     image_prompt: str = ""
     scene_prompt: str = ""
     image_url: str | None = None
+    raw_image_url: str | None = None
     status: str = "pending"
 
 
@@ -54,13 +55,15 @@ class WorkOut(BaseModel):
         for i, c in enumerate(cards_raw):
             if not isinstance(c, dict):
                 continue
+            idx = int(c.get("index", i + 1))
             cards.append(
                 CardOut(
-                    index=int(c.get("index", i + 1)),
+                    index=idx,
                     caption=str(c.get("caption") or ""),
                     image_prompt=str(c.get("image_prompt") or ""),
                     scene_prompt=str(c.get("scene_prompt") or c.get("image_prompt") or ""),
                     image_url=c.get("image_url"),
+                    raw_image_url=f"/media/works/{work.id}/cards/{idx:02d}_raw.png",
                     status=str(c.get("status") or "pending"),
                 )
             )

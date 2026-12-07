@@ -198,8 +198,8 @@
     }
     if (status === "publish_ready") {
       setThumb([
-        { id: "btn-copy-title" },
-        { id: "btn-download-zip" },
+        { id: "btn-copy-toutiao" },
+        { id: "btn-share-images" },
       ]);
       return;
     }
@@ -229,7 +229,7 @@
     } else if (s === "cards_failed") {
       setRunStrip("failed", "部分出图失败", progress || "可单卡重画或整组重来");
     } else if (s === "publish_ready") {
-      setRunStrip("idle", "可发布", "复制文案，下载 ZIP，去抖音/头条发出");
+      setRunStrip("idle", "可发头条", "①复制文案 ②存图到相册 ③打开今日头条粘贴发布");
     } else if (s === "done") {
       setRunStrip("idle", "已完成", "这组已标记发布完成");
     } else {
@@ -377,18 +377,19 @@
     const showPub = ["publish_ready", "done"].includes(w.status);
     $("panel-publish").classList.toggle("hidden", !showPub);
     if (showPub) {
+      renderPublishImages(w.cards || []);
       $("btn-download-zip").href = url(`/api/works/${w.id}/publish.zip`);
       $("btn-download-zip").onclick = async (ev) => {
         ev.preventDefault();
         try {
           const res = await api(`/api/works/${w.id}/publish.zip`);
           const blob = await res.blob();
-          const url = URL.createObjectURL(blob);
+          const obj = URL.createObjectURL(blob);
           const a = document.createElement("a");
-          a.href = url;
+          a.href = obj;
           a.download = `weishu_${w.id}.zip`;
           a.click();
-          URL.revokeObjectURL(url);
+          URL.revokeObjectURL(obj);
         } catch (e) {
           alert(e.message);
         }
@@ -406,20 +407,35 @@
     cards.forEach((c) => {
       const el = document.createElement("article");
       el.className = "card-item";
-      const imgSrc = c.image_url ? `${url(c.image_url)}?t=${Date.now()}` : "";
+      // 审片：旁白永远在上方；插画优先 raw（无顶部横线残影），失败再回退成片
+      const rawSrc = c.raw_image_url ? `${url(c.raw_image_url)}?t=${Date.now()}` : "";
+      const composedSrc = c.image_url ? `${url(c.image_url)}?t=${Date.now()}` : "";
+      const imgSrc = rawSrc || composedSrc;
       let placeholder = "暂无图";
       if (generating && !imgSrc) placeholder = "排队出图中…";
       else if (c.status === "failed") placeholder = "出图失败，可点重画";
       else if (!imgSrc) placeholder = `暂无图 · ${c.status || ""}`;
       const regenDisabled = generating ? "disabled" : "";
+      const imgHtml = imgSrc
+        ? `<img src="${imgSrc}" alt="card ${c.index}" ${rawSrc && composedSrc ? `data-fallback="${composedSrc}"` : ""} />`
+        : `<div class="img-placeholder">${escapeHtml(placeholder)}</div>`;
       el.innerHTML = `
-        ${imgSrc ? `<img src="${imgSrc}" alt="card ${c.index}" />` : `<div class="img-placeholder">${escapeHtml(placeholder)}</div>`}
-        <div class="cap">${escapeHtml(c.caption || "（暂无旁白）")}</div>
+        <div class="cap cap-top">${escapeHtml(c.caption || "（暂无旁白）")}</div>
+        ${imgHtml}
         <div class="row">
           <span class="idx">#${c.index} · ${escapeHtml(imgSrc ? "ready" : c.status || "")}</span>
           <button type="button" class="ghost prompt" data-index="${c.index}" ${regenDisabled}>提示词</button>
           <button type="button" class="ghost regen" data-index="${c.index}" ${regenDisabled}>重画</button>
         </div>`;
+      const imgEl = el.querySelector("img");
+      if (imgEl && imgEl.dataset.fallback) {
+        imgEl.addEventListener("error", () => {
+          if (imgEl.dataset.fallback) {
+            imgEl.src = imgEl.dataset.fallback;
+            delete imgEl.dataset.fallback;
+          }
+        });
+      }
       el.querySelector(".prompt").onclick = async () => {
         if (generating) {
           alert("整组出图进行中，请稍候再查看提示词");
@@ -608,6 +624,84 @@
       await refreshWork(currentId, true);
     } catch (e) {
       alert(e.message);
+    }
+  };
+
+  function toutiaoCopyText(w) {
+    const title = (w.title || "").trim();
+    const story = (w.story || "").trim();
+    const topics = (w.topics || []).map((t) => (String(t).startsWith("#") ? t : `#${t}`)).join(" ");
+    return [title, story, topics].filter(Boolean).join("\n\n");
+  }
+
+  function renderPublishImages(cards) {
+    const box = $("publish-image-list");
+    if (!box) return;
+    box.innerHTML = "";
+    cards
+      .filter((c) => c.image_url)
+      .sort((a, b) => Number(a.index) - Number(b.index))
+      .forEach((c) => {
+        const a = document.createElement("a");
+        a.href = url(c.image_url);
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.title = `长按保存 第${c.index}张`;
+        a.innerHTML = `<span class="no">${c.index}</span><img src="${url(c.image_url)}?t=${Date.now()}" alt="card ${c.index}" />`;
+        box.appendChild(a);
+      });
+  }
+
+  async function fetchCardImageFiles(cards) {
+    const sorted = (cards || [])
+      .filter((c) => c.image_url)
+      .sort((a, b) => Number(a.index) - Number(b.index));
+    const files = [];
+    for (const c of sorted) {
+      const res = await fetch(url(c.image_url), { headers: { Authorization: `Bearer ${token()}` } });
+      if (!res.ok) throw new Error(`第 ${c.index} 张下载失败`);
+      const blob = await res.blob();
+      const type = blob.type || "image/jpeg";
+      const ext = type.includes("png") ? "png" : "jpg";
+      files.push(new File([blob], `${String(c.index).padStart(2, "0")}.${ext}`, { type }));
+    }
+    return files;
+  }
+
+  $("btn-copy-toutiao").onclick = async () => {
+    if (!currentWork) return;
+    await copyText(toutiaoCopyText(currentWork));
+  };
+
+  $("btn-share-images").onclick = async () => {
+    if (!currentWork) return;
+    try {
+      const files = await fetchCardImageFiles(currentWork.cards || []);
+      if (!files.length) {
+        alert("没有可分享的图片");
+        return;
+      }
+      if (navigator.canShare && navigator.canShare({ files })) {
+        await navigator.share({
+          files,
+          title: currentWork.title || "微述图集",
+          text: "按序号保存到相册后，打开今日头条发微头条上传",
+        });
+        return;
+      }
+      // 不支持系统分享文件时：逐张触发下载，便于存相册
+      for (const f of files) {
+        const obj = URL.createObjectURL(f);
+        const a = document.createElement("a");
+        a.href = obj;
+        a.download = f.name;
+        a.click();
+        URL.revokeObjectURL(obj);
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      alert("已按顺序触发图片下载。若浏览器拦了，请长按下方缩略图逐张保存到相册。");
+    } catch (e) {
+      alert(e.message || String(e));
     }
   };
 

@@ -90,19 +90,23 @@
           </div>
 
           <div id="panel-publish" class="panel hidden">
-            <div class="panel-kicker">半自动发布</div>
+            <div class="panel-kicker">手机发头条</div>
             <h2>素材已就绪</h2>
-            <p class="muted">下载 ZIP，到抖音图文 / 头条微头条手动确认发出。</p>
-            <div class="actions desk-actions" id="publish-actions">
-              <button type="button" id="btn-copy-title" class="primary">复制标题</button>
-              <button type="button" id="btn-copy-body" class="primary">复制正文</button>
-              <a id="btn-download-zip" class="button" href="#">下载 ZIP</a>
-            </div>
-            <ol class="checklist">
-              <li>抖音：发布 → 图文 → 按序上传 JPG → 粘贴文案 → 勾选 AI 声明（如需）→ 发布</li>
-              <li>头条：发微头条 → 按序加图 → 粘贴正文 → 发布</li>
-              <li>两端错开时段，文案可改一词降低重复</li>
+            <p class="muted">个人号建议半自动：先复制文案，再按序把图片存到相册，打开今日头条粘贴发布。</p>
+            <ol class="steps-phone" id="publish-steps">
+              <li><strong>① 复制整段文案</strong>（标题+正文+话题，一次搞定）</li>
+              <li><strong>② 保存图片到相册</strong>（按 01→末张顺序）</li>
+              <li><strong>③ 打开今日头条</strong> → 发微头条 → 从相册按序选图 → 粘贴 → 发布</li>
             </ol>
+            <div class="actions desk-actions" id="publish-actions">
+              <button type="button" id="btn-copy-toutiao" class="primary">一键复制头条文案</button>
+              <button type="button" id="btn-share-images" class="primary">分享/保存图片</button>
+              <button type="button" id="btn-copy-title" class="ghost">只复制标题</button>
+              <button type="button" id="btn-copy-body" class="ghost">只复制正文</button>
+              <a id="btn-download-zip" class="button ghost" href="#">下载 ZIP（备用）</a>
+            </div>
+            <div id="publish-image-list" class="publish-image-list" aria-label="按序图片"></div>
+            <p class="muted tiny">提示：部分手机浏览器点「分享/保存图片」会弹出系统分享；若没有，可长按下方缩略图逐张存相册。</p>
             <button type="button" id="btn-done" class="ghost block">标记已发布完成</button>
           </div>
         </section>
