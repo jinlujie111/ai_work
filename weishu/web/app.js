@@ -190,6 +190,7 @@
     }
     if (status === "cards_ready" || status === "cards_failed") {
       setThumb([
+        { id: "btn-recompose-cards" },
         { id: "btn-regen-cards" },
         { id: "btn-approve-cards" },
       ]);
@@ -413,7 +414,7 @@
       const regenDisabled = generating ? "disabled" : "";
       el.innerHTML = `
         ${imgSrc ? `<img src="${imgSrc}" alt="card ${c.index}" />` : `<div class="img-placeholder">${escapeHtml(placeholder)}</div>`}
-        ${imgSrc ? "" : `<div class="cap">${escapeHtml(c.caption || "")}</div>`}
+        <div class="cap">${escapeHtml(c.caption || "（暂无旁白）")}</div>
         <div class="row">
           <span class="idx">#${c.index} · ${escapeHtml(imgSrc ? "ready" : c.status || "")}</span>
           <button type="button" class="ghost prompt" data-index="${c.index}" ${regenDisabled}>提示词</button>
@@ -585,6 +586,16 @@
     try {
       await api(`/api/works/${currentId}/cards/approve`, { method: "POST" });
       await refreshWork(currentId, false);
+    } catch (e) {
+      alert(e.message);
+    }
+  };
+
+  $("btn-recompose-cards").onclick = async () => {
+    try {
+      await api(`/api/works/${currentId}/cards/recompose`, { method: "POST" });
+      await refreshWork(currentId, false);
+      alert("旁白已重新压到图片上");
     } catch (e) {
       alert(e.message);
     }

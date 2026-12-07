@@ -6,7 +6,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from . import image_gen
-from .compose import compose_caption
+from .compose import compose_caption, recompose_work_cards
 from .config import get_settings
 from .db import SessionLocal
 from .models import Work, utcnow
@@ -317,6 +317,19 @@ async def run_regen_card(work_id: int, index: int) -> None:
             db.commit()
     finally:
         db.close()
+
+
+def recompose_captions(db: Session, work: Work) -> Work:
+    """只重压旁白文字，不重新调用生图模型。"""
+    cards = work.get_cards()
+    if not cards:
+        raise ValueError("没有卡片可压字")
+    updated = recompose_work_cards(work.id, cards, work_dir(work.id))
+    work.set_cards(updated)
+    _touch(work, progress=f"已重压旁白 {len(updated)} 张")
+    db.commit()
+    db.refresh(work)
+    return work
 
 
 def prepare_publish(db: Session, work: Work) -> Path:

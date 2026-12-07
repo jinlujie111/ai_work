@@ -13,6 +13,7 @@ from ..image_gen import compose_card_prompt
 from ..schemas import CreateWorkBody, RejectBody, UpdateCardPromptBody, WorkListOut, WorkOut
 from ..service import (
     prepare_publish,
+    recompose_captions,
     run_generate_cards,
     run_generate_story,
     run_regen_card,
@@ -222,6 +223,19 @@ async def regen_card(
     work.progress_message = f"排队重画第 {index} 张…"
     db.commit()
     db.refresh(work)
+    return WorkOut.from_orm_work(work)
+
+
+@router.post("/{work_id}/cards/recompose", response_model=WorkOut)
+def recompose_cards(work_id: int, db: Session = Depends(get_db)) -> WorkOut:
+    """仅重压旁白到图片上（不重跑生图）。用于字体缺失修复后批量补字。"""
+    work = _get_work(db, work_id)
+    if work.status == "cards_generating":
+        raise HTTPException(400, "整组出图中，请稍候")
+    try:
+        work = recompose_captions(db, work)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     return WorkOut.from_orm_work(work)
 
 
