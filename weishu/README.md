@@ -31,18 +31,40 @@ cd d:\code\ai_work\weishu\server
 首次：
 
 1. 复制 `.env.example` → `.env`
-2. 设置 `WEISHU_TOKEN`、`DEEPSEEK_API_KEY`（或 Qwen）
-3. 生图填 `DASHSCOPE_API_KEY` / `QWEN_API_KEY`；未填时用占位图，文字闭环仍可跑  
-4. 默认生图模型 `WANX_MODEL=wan2.7-image`（组图 + 定妆参考，约 0.2 元/张）；可改回 `wanx2.1-t2i-turbo` 省钱
+2. 设置 `WEISHU_TOKEN`、LLM Key（MiniMax / DeepSeek / Qwen）
+3. 生图（二选一）  
+   - **mao88888**：`IMAGE_PROVIDER=mao88888` + `MAO88888_API_KEY`（默认 OpenAI 兼容 `/v1/images/generations`，逐张出图）  
+   - **阿里云百炼**：`IMAGE_PROVIDER=wanx` + `DASHSCOPE_API_KEY`，可用 `IMAGE_MODE=sequential` 组图  
+4. 未配生图 Key 时用占位图，故事/分镜闭环仍可跑  
+5. 模型默认 `WANX_MODEL=wan2.7-image`
 
 H5 右上角「令牌」填入与 `.env` 相同的 `WEISHU_TOKEN`。
 
 ## 流程
 
 1. 输入灵感 → 生成故事 → 通过 / 打回  
-2. 自动分镜（10～18）+ 人物定妆 + 三层中文画风提示词出图（固定基础风格 / 细节补充 / 负面词）+ wan2.7 组图（每批最多 12）+ 底部压字；默认 1080×1350（4:5）  
+2. 自动分镜（10～18）+ 人物定妆 + 三层中文画风提示词出图 + wan2.7（mao88888 逐张 / 百炼可组图）+ 底部压字；默认 1080×1350（4:5）  
 3. 单卡「重画」（带定妆参考）→ 图文通过 → 下载 ZIP / 复制标题正文  
 4. 在抖音图文、头条微头条中手动上传发布  
+
+## mao88888 生图
+
+```env
+IMAGE_PROVIDER=mao88888
+MAO88888_API_KEY=sk-你的密钥
+MAO88888_BASE_URL=https://mao88888.com/v1
+MAO88888_PROTOCOL=openai
+MAO88888_QUALITY=standard
+WANX_MODEL=wan2.7-image
+IMAGE_MODE=single
+```
+
+按 [mao88888 文档](https://mao88888.com/apidoc#model/wan2.7-image)：模型用 `wan2.7-image`，计价默认 **标准**（约 0.156/次），不用 `wan2.7-image-pro` / 高质量。需要高质量时再设 `MAO88888_QUALITY=hd`。
+
+当前网关（如 `https://api.lk888.ai`）对 wan2.7 走 **`POST /v1/media/generate`**（不是 `/v1/images/generations`），代码已按此实现并带回退。
+
+若渠道实际走百炼同款 multimodal 路径，可设 `MAO88888_PROTOCOL=dashscope`，并把 `MAO88888_BASE_URL` 指到该站根或 `/api/v1`，再开 `IMAGE_MODE=sequential`。  
+
 
 ## 端口
 

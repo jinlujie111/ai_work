@@ -32,6 +32,24 @@ def resolve_image_size() -> str:
     return size
 
 
+def resolve_openai_size() -> str:
+    """OpenAI 兼容接口多用 1080x1350，把配置里的 * 换成 x。"""
+    size = resolve_image_size().replace("*", "x").replace("×", "x")
+    # 部分网关只认 1K/2K
+    upper = size.upper()
+    if upper in {"1K", "2K", "4K"}:
+        return upper
+    return size
+
+
+def _write_b64_image(b64: str, dest: Path) -> None:
+    raw = b64.strip()
+    if "," in raw and raw.lower().startswith("data:"):
+        raw = raw.split(",", 1)[1]
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(base64.b64decode(raw))
+
+
 def _file_to_data_url(path: Path) -> str:
     """万相参考图不支持透明通道，统一转 JPEG base64。"""
     img = Image.open(path).convert("RGB")
@@ -75,12 +93,35 @@ def _extract_image_urls(data: dict) -> list[str]:
     for r in output.get("results") or []:
         if isinstance(r, dict) and r.get("url"):
             urls.append(str(r["url"]).strip())
+    # OpenAI 兼容：{ data: [ { url } | { b64_json } ] }
+    for item in data.get("data") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("url"):
+            urls.append(str(item["url"]).strip())
     seen: set[str] = set()
     out: list[str] = []
     for u in urls:
         if u not in seen:
             seen.add(u)
             out.append(u)
+    return out
+
+
+def _extract_openai_images(data: dict) -> list[tuple[str, str]]:
+    """返回 (url|b64, kind) 列表，kind 为 url / b64。"""
+    out: list[tuple[str, str]] = []
+    for item in data.get("data") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("url"):
+            out.append((str(item["url"]).strip(), "url"))
+        elif item.get("b64_json"):
+            out.append((str(item["b64_json"]).strip(), "b64"))
+    if out:
+        return out
+    for u in _extract_image_urls(data):
+        out.append((u, "url"))
     return out
 
 
@@ -108,16 +149,19 @@ async def generate_sequential_images(
     dest_paths: list[Path],
     ref_image_paths: list[Path] | None = None,
 ) -> list[Path]:
-    """wan2.7 组图：一次最多约 12 张。"""
+    """wan2.7 组图：一次最多约 12 张（仅百炼协议）。"""
     if len(scenes) != len(dest_paths):
         raise ImageGenError("scenes 与 dest_paths 数量不一致")
     if not scenes:
         return []
 
     settings = get_settings()
-    key = settings.dashscope_key()
+    if not settings.supports_sequential_images():
+        raise ImageGenError("当前生图渠道不支持组图，请改 IMAGE_MODE=single 或 MAO88888_PROTOCOL=dashscope")
+
+    key = settings.image_api_key()
     if not key:
-        raise ImageGenError("未配置 DASHSCOPE_API_KEY / QWEN_API_KEY")
+        raise ImageGenError("未配置生图 API Key（MAO88888_API_KEY 或 DASHSCOPE_API_KEY）")
 
     packed = prompt_sys.build_sequential_prompt(characters=characters, scenes=scenes)
     text = packed["final_prompt"]
@@ -126,12 +170,12 @@ async def generate_sequential_images(
         if p.exists():
             content.append({"image": _file_to_data_url(p)})
 
-    base = settings.dashscope_base_url.rstrip("/")
+    base = settings.image_dashscope_base()
     url = f"{base}/services/aigc/multimodal-generation/generation"
     size = resolve_image_size()
     # wan2.7 文档常用 1K/2K；若配置了像素尺寸则原样传
     body = {
-        "model": settings.wanx_model,
+        "model": settings.resolve_wanx_model(),
         "input": {"messages": [{"role": "user", "content": content}]},
         "parameters": {
             "enable_sequential": True,
@@ -206,9 +250,25 @@ async def generate_image(
 ) -> Path:
     """单张出图。prompt 视为「具体场景描述」；风格三层由系统组合。"""
     settings = get_settings()
-    key = settings.dashscope_key()
+    key = settings.image_api_key()
     if not key:
-        raise ImageGenError("未配置 DASHSCOPE_API_KEY / QWEN_API_KEY，无法生图")
+        raise ImageGenError("未配置生图 API Key（MAO88888_API_KEY 或 DASHSCOPE_API_KEY），无法生图")
+
+    if settings.uses_mao88888() and settings.mao88888_protocol_name() in {
+        "openai",
+        "oai",
+        "images",
+    }:
+        return await _generate_openai_compat(
+            prompt,
+            dest,
+            characters=characters,
+            action=action,
+            mood=mood,
+            composition=composition,
+            ref_image_paths=ref_image_paths,
+            final_prompt_override=final_prompt_override,
+        )
 
     if uses_wan27():
         return await _generate_wan27_single(
@@ -232,6 +292,295 @@ async def generate_image(
     )
 
 
+def _media_size() -> str:
+    """wan2.7 在 media 网关更稳的是 1K/2K；像素尺寸保留兼容。"""
+    size = resolve_openai_size()
+    upper = size.upper()
+    if upper in {"1K", "2K", "4K"}:
+        return upper
+    # 1080x1350 等竖图：优先 2K，避免部分渠道拒收自定义像素
+    if "x" in size.lower() or "*" in size:
+        return "2K"
+    return size or "2K"
+
+
+def _extract_media_task_id(data: dict) -> str | None:
+    if not isinstance(data, dict):
+        return None
+    nested = data.get("data")
+    if isinstance(nested, dict) and nested.get("task_id") is not None:
+        return str(nested["task_id"])
+    for key in ("task_id", "id"):
+        if data.get(key) is not None and not isinstance(data.get(key), list):
+            # OpenAI list 响应的 id 不是任务 id
+            if data.get("object") == "list":
+                continue
+            return str(data[key])
+    return None
+
+
+def _extract_media_result_url(data: dict) -> str | None:
+    if not isinstance(data, dict):
+        return None
+    for key in ("result_url", "url", "image_url"):
+        val = data.get(key)
+        if isinstance(val, str) and val.startswith(("http://", "https://")):
+            return val
+    result = data.get("result")
+    if isinstance(result, dict):
+        for key in ("primary_url", "url", "image_url"):
+            val = result.get(key)
+            if isinstance(val, str) and val.startswith(("http://", "https://")):
+                return val
+        urls = result.get("urls")
+        if isinstance(urls, list) and urls:
+            u0 = urls[0]
+            if isinstance(u0, str) and u0.startswith(("http://", "https://")):
+                return u0
+    nested = data.get("data")
+    if isinstance(nested, dict):
+        return _extract_media_result_url(nested)
+    images = _extract_openai_images(data)
+    if images and images[0][1] == "url":
+        return images[0][0]
+    return None
+
+
+async def _generate_openai_compat(
+    prompt: str,
+    dest: Path,
+    *,
+    characters: str = "",
+    action: str = "",
+    mood: str = "",
+    composition: str = "",
+    ref_image_paths: list[Path] | None = None,
+    final_prompt_override: str | None = None,
+) -> Path:
+    """mao88888 / lk888：优先 POST /v1/media/generate，再回退 /images/generations。"""
+    settings = get_settings()
+    key = settings.image_api_key()
+    packed = compose_card_prompt(
+        characters=characters,
+        scene=prompt,
+        action=action,
+        mood=mood,
+        composition=composition,
+    )
+    full = (final_prompt_override or packed["final_prompt"])[:4800]
+    if ref_image_paths:
+        existing = [p for p in ref_image_paths if p.exists()]
+        if existing:
+            full = (
+                f"{full}\n保持与参考图人物五官、服装、发型一致，同一角色连续分镜。"
+            )[:4800]
+
+    base = settings.image_openai_base()
+    model = settings.resolve_wanx_model()
+    quality = settings.resolve_mao88888_quality()
+    size = _media_size()
+    ref_data_urls = [_file_to_data_url(p) for p in (ref_image_paths or []) if p.exists()]
+
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+    }
+    timeout = httpx.Timeout(connect=30, read=settings.image_timeout, write=60, pool=30)
+
+    # —— 1) 媒体协议（lk888 / mao88888 对 wan2.7 的要求）——
+    params: dict = {
+        "prompt": full,
+        "n": 1,
+        "size": size,
+        "watermark": False,
+        "quality": quality,
+    }
+    if ref_data_urls:
+        params["images"] = ref_data_urls
+    media_body = {"model": model, "params": params}
+    media_url = f"{base}/media/generate"
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        resp = await client.post(media_url, headers=headers, json=media_body)
+        if resp.status_code >= 400 and "images" in params:
+            params.pop("images", None)
+            media_body = {"model": model, "params": params}
+            resp = await client.post(media_url, headers=headers, json=media_body)
+        if resp.status_code >= 400 and params.get("quality"):
+            params.pop("quality", None)
+            media_body = {"model": model, "params": params}
+            resp = await client.post(media_url, headers=headers, json=media_body)
+        if resp.status_code >= 400 and size != "2K":
+            params["size"] = "2K"
+            media_body = {"model": model, "params": params}
+            resp = await client.post(media_url, headers=headers, json=media_body)
+
+        if resp.status_code < 400:
+            data = resp.json()
+            logger.info("media/generate model=%s quality=%s", model, quality)
+            direct = _extract_media_result_url(data) or (
+                _extract_openai_images(data)[0][0]
+                if _extract_openai_images(data) and _extract_openai_images(data)[0][1] == "url"
+                else None
+            )
+            b64_items = [x for x in _extract_openai_images(data) if x[1] == "b64"]
+            if direct:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                await _download(direct, dest)
+                logger.info("mao88888 image saved %s", dest)
+                return dest
+            if b64_items:
+                _write_b64_image(b64_items[0][0], dest)
+                logger.info("mao88888 image saved %s", dest)
+                return dest
+            task_id = _extract_media_task_id(data)
+            if task_id:
+                data = await _poll_media_task(base, key, task_id)
+                url_out = _extract_media_result_url(data)
+                if not url_out:
+                    raise ImageGenError(f"media 任务完成但无图片: {str(data)[:400]}")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                await _download(url_out, dest)
+                logger.info("mao88888 image saved %s", dest)
+                return dest
+            raise ImageGenError(f"media/generate 无结果: {str(data)[:400]}")
+
+        media_err = f"{resp.status_code} {resp.text[:300]}"
+        # —— 2) 回退 OpenAI images/generations ——
+        oai_body: dict = {
+            "model": model,
+            "prompt": full,
+            "n": 1,
+            "size": resolve_openai_size(),
+            "response_format": "url",
+            "quality": quality,
+        }
+        if ref_data_urls:
+            oai_body["image"] = ref_data_urls[0] if len(ref_data_urls) == 1 else ref_data_urls
+        oai_url = f"{base}/images/generations"
+        resp = await client.post(oai_url, headers=headers, json=oai_body)
+        if resp.status_code >= 400 and "image" in oai_body:
+            oai_body.pop("image", None)
+            resp = await client.post(oai_url, headers=headers, json=oai_body)
+        if resp.status_code >= 400 and "quality" in oai_body:
+            oai_body.pop("quality", None)
+            resp = await client.post(oai_url, headers=headers, json=oai_body)
+        if resp.status_code >= 400:
+            raise ImageGenError(
+                f"mao88888 生图失败: media={media_err}; images={resp.status_code} {resp.text[:300]}"
+            )
+        data = resp.json()
+
+    task_id = _extract_media_task_id(data)
+    if task_id and not _extract_openai_images(data):
+        try:
+            data = await _poll_media_task(base, key, task_id)
+        except ImageGenError:
+            data = await _poll_openai_task(base, key, task_id)
+
+    images = _extract_openai_images(data)
+    url_out = _extract_media_result_url(data)
+    if url_out:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        await _download(url_out, dest)
+        logger.info("mao88888 image saved %s", dest)
+        return dest
+    if not images:
+        raise ImageGenError(f"mao88888 生图无结果: {str(data)[:400]}")
+    payload, kind = images[0]
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "b64":
+        _write_b64_image(payload, dest)
+    else:
+        await _download(payload, dest)
+    logger.info("mao88888 image saved %s", dest)
+    return dest
+
+
+async def _poll_media_task(base: str, key: str, task_id: str) -> dict:
+    """lk888 / mao88888 媒体任务轮询。"""
+    candidates = [
+        f"{base}/media/status",
+        f"{base}/skills/task-status",
+        f"{base}/media/tasks/{task_id}",
+        f"{base}/tasks/{task_id}",
+    ]
+    headers = {"Authorization": f"Bearer {key}"}
+    async with httpx.AsyncClient(timeout=60) as client:
+        for _ in range(90):
+            await asyncio.sleep(3)
+            for task_url in candidates:
+                try:
+                    if task_url.endswith("/status") or task_url.endswith("task-status"):
+                        tr = await client.get(
+                            task_url,
+                            headers=headers,
+                            params={"task_id": task_id},
+                        )
+                    else:
+                        tr = await client.get(task_url, headers=headers)
+                except httpx.HTTPError:
+                    continue
+                if tr.status_code >= 400:
+                    continue
+                td = tr.json()
+                if _extract_media_result_url(td) or (
+                    _extract_openai_images(td) and _is_media_success(td)
+                ):
+                    return td
+                if _is_media_success(td):
+                    return td
+                if _is_media_failed(td):
+                    raise ImageGenError(f"media 任务失败: {td!r}")
+    raise ImageGenError("media 任务超时")
+
+
+def _is_media_success(td: dict) -> bool:
+    if td.get("is_final") is True and str(td.get("state") or "").lower() == "success":
+        return True
+    status = str(
+        td.get("state") or td.get("status") or td.get("task_status") or ""
+    ).lower()
+    return status in {"success", "succeeded", "completed", "done", "successful"}
+
+
+def _is_media_failed(td: dict) -> bool:
+    if td.get("is_final") is True and str(td.get("state") or "").lower() == "failed":
+        return True
+    status = str(
+        td.get("state") or td.get("status") or td.get("task_status") or ""
+    ).lower()
+    return status in {"failed", "error", "canceled", "cancelled"}
+
+
+async def _poll_openai_task(base: str, key: str, task_id: str) -> dict:
+    """兼容少数返回 task_id 的聚合站。"""
+    candidates = [
+        f"{base}/images/generations/{task_id}",
+        f"{base}/tasks/{task_id}",
+        f"{base}/async/tasks/{task_id}",
+    ]
+    async with httpx.AsyncClient(timeout=60) as client:
+        for _ in range(60):
+            await asyncio.sleep(3)
+            for task_url in candidates:
+                tr = await client.get(task_url, headers={"Authorization": f"Bearer {key}"})
+                if tr.status_code >= 400:
+                    continue
+                td = tr.json()
+                status = (
+                    (td.get("output") or {}).get("task_status")
+                    or td.get("task_status")
+                    or td.get("status")
+                    or ""
+                ).upper()
+                if status in {"SUCCEEDED", "SUCCESS", "COMPLETED", "DONE"} or _extract_openai_images(td):
+                    return td
+                if status in {"FAILED", "CANCELED", "ERROR", "UNKNOWN"}:
+                    raise ImageGenError(f"mao88888 任务失败: {td!r}")
+    raise ImageGenError("mao88888 任务超时")
+
+
 async def _generate_wan27_single(
     prompt: str,
     dest: Path,
@@ -244,7 +593,7 @@ async def _generate_wan27_single(
     final_prompt_override: str | None = None,
 ) -> Path:
     settings = get_settings()
-    key = settings.dashscope_key()
+    key = settings.image_api_key()
     packed = compose_card_prompt(
         characters=characters,
         scene=prompt,
@@ -258,11 +607,11 @@ async def _generate_wan27_single(
         if p.exists():
             content.append({"image": _file_to_data_url(p)})
 
-    base = settings.dashscope_base_url.rstrip("/")
+    base = settings.image_dashscope_base()
     url = f"{base}/services/aigc/multimodal-generation/generation"
     size = resolve_image_size()
     body = {
-        "model": settings.wanx_model,
+        "model": settings.resolve_wanx_model(),
         "input": {"messages": [{"role": "user", "content": content}]},
         "parameters": {
             "n": 1,
@@ -309,7 +658,7 @@ async def _generate_wanx_legacy(
     final_prompt_override: str | None = None,
 ) -> Path:
     settings = get_settings()
-    key = settings.dashscope_key()
+    key = settings.image_api_key()
     packed = compose_card_prompt(
         characters=characters,
         scene=prompt,
@@ -318,7 +667,7 @@ async def _generate_wanx_legacy(
         composition=composition,
     )
     full_prompt = (final_prompt_override or packed["final_prompt"]).strip()
-    base = settings.dashscope_base_url.rstrip("/")
+    base = settings.image_dashscope_base()
     create_url = f"{base}/services/aigc/text2image/image-synthesis"
     headers = {
         "Authorization": f"Bearer {key}",
@@ -327,7 +676,7 @@ async def _generate_wanx_legacy(
     }
     size = resolve_image_size()
     body = {
-        "model": settings.wanx_model,
+        "model": settings.resolve_wanx_model(),
         "input": {
             "prompt": full_prompt,
             "negative_prompt": prompt_sys.NEGATIVE_PROMPT,
@@ -375,6 +724,11 @@ async def generate_placeholder(prompt: str, dest: Path, caption: str = "") -> Pa
     draw.rectangle((40, 40, 1040, 1310), outline=(180, 140, 100), width=4)
     text = (caption or prompt or "占位图")[:80]
     draw.multiline_text((80, 560), f"[占位]\n{text}", fill=(90, 60, 40), font=font, spacing=8)
-    draw.text((80, 1220), "配置 DASHSCOPE_API_KEY 后可生成真图", fill=(120, 100, 80), font=small)
+    draw.text(
+        (80, 1220),
+        "配置 MAO88888_API_KEY 或 DASHSCOPE_API_KEY 后可生成真图",
+        fill=(120, 100, 80),
+        font=small,
+    )
     img.save(dest, format="PNG")
     return dest

@@ -61,7 +61,19 @@ app.mount("/media/works", StaticFiles(directory=str(WORKS_DIR)), name="media_wor
 @app.get("/health")
 def health():
     settings = get_settings()
-    return {"ok": True, "service": "weishu", "app_env": settings.app_env}
+    return {
+        "ok": True,
+        "service": "weishu",
+        "app_env": settings.app_env,
+        "image_provider": settings.image_provider_name(),
+        "image_model": settings.resolve_wanx_model(),
+        "image_quality": settings.resolve_mao88888_quality()
+        if settings.uses_mao88888()
+        else "",
+        "image_key_configured": bool(settings.image_api_key()),
+        "image_sequential": settings.supports_sequential_images()
+        and (settings.image_mode or "").strip().lower() != "single",
+    }
 
 
 if WEB_DIR.is_dir():

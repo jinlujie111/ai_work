@@ -54,14 +54,22 @@ class Settings(BaseSettings):
     minimax_model: str = "MiniMax-M2.5"
     minimax_personal_model: str = ""
 
+    # wanx = 阿里云百炼 DashScope；mao88888 = 第三方网关（默认 OpenAI 兼容）
     image_provider: str = "wanx"
-    # 默认 wan2.7-image：组图+参考图，角色更稳；旧款 wanx2.1-t2i-turbo 仍可用
+    # 默认 wan2.7-image（标准档，非 pro）；见 https://mao88888.com/apidoc#model/wan2.7-image
     wanx_model: str = "wan2.7-image"
     # 产品默认 1080*1350（4:5）。若 wan2.7 网关拒收像素尺寸，可改回 2K
     wanx_size: str = "1080*1350"
     dashscope_api_key: str = ""
     dashscope_base_url: str = "https://dashscope.aliyuncs.com/api/v1"
-    # sequential | single（wan2.7 默认组图；旧模型自动 single）
+    # mao88888.com（或同协议聚合站）
+    mao88888_api_key: str = ""
+    mao88888_base_url: str = "https://mao88888.com/v1"
+    # openai = POST /images/generations（默认）；dashscope = 复用百炼 multimodal 路径（渠道支持时）
+    mao88888_protocol: str = "openai"
+    # 计价档：standard=标准(约0.156) / hd=高质量(约0.39)；默认标准，不用 pro
+    mao88888_quality: str = "standard"
+    # sequential | single（wan2.7 + DashScope 协议默认组图；OpenAI 协议强制逐张）
     image_mode: str = "sequential"
     sequential_batch_size: int = 12
     image_timeout: int = 360
@@ -116,6 +124,78 @@ class Settings(BaseSettings):
 
     def dashscope_key(self) -> str:
         return (self.dashscope_api_key or self.qwen_api_key or "").strip()
+
+    def image_provider_name(self) -> str:
+        return (self.image_provider or "wanx").strip().lower()
+
+    def uses_mao88888(self) -> bool:
+        return self.image_provider_name() in {"mao88888", "mao", "openai_image"}
+
+    def mao88888_protocol_name(self) -> str:
+        return (self.mao88888_protocol or "openai").strip().lower()
+
+    def resolve_wanx_model(self) -> str:
+        """默认 wan2.7-image；禁止把空配置落成 pro。"""
+        model = (self.wanx_model or "wan2.7-image").strip()
+        if not model:
+            return "wan2.7-image"
+        return model
+
+    def resolve_mao88888_quality(self) -> str:
+        """
+        mao88888 文档按次分「标准 / 高质量」。
+        统一成 OpenAI 风格 quality：standard | hd。
+        """
+        raw = (self.mao88888_quality or "standard").strip().lower()
+        if raw in {"", "standard", "std", "normal", "标准", "标清"}:
+            return "standard"
+        if raw in {"hd", "high", "hq", "高质量", "高清", "premium"}:
+            return "hd"
+        # 未知值原样下发，便于渠道自定义
+        return (self.mao88888_quality or "standard").strip()
+
+    def image_api_key(self) -> str:
+        """当前生图渠道可用的 API Key。"""
+        if self.uses_mao88888():
+            return (self.mao88888_api_key or self.dashscope_api_key or self.qwen_api_key or "").strip()
+        return self.dashscope_key()
+
+    def image_dashscope_base(self) -> str:
+        """百炼 multimodal / 旧 text2image 的 base（含 /api/v1）。"""
+        if self.uses_mao88888() and self.mao88888_protocol_name() in {
+            "dashscope",
+            "wanx",
+            "aliyun",
+        }:
+            raw = (self.mao88888_base_url or "").strip().rstrip("/")
+            # 允许填 https://mao88888.com 或 .../v1 或 .../api/v1
+            if raw.endswith("/v1"):
+                raw = raw[: -len("/v1")]
+            if raw.endswith("/api"):
+                return f"{raw}/v1"
+            if "/api/v1" in raw:
+                return raw
+            return f"{raw}/api/v1"
+        return self.dashscope_base_url.rstrip("/")
+
+    def image_openai_base(self) -> str:
+        """OpenAI 兼容图像接口 base（应含 /v1）。"""
+        raw = (self.mao88888_base_url or "https://mao88888.com/v1").strip().rstrip("/")
+        if raw.endswith("/images"):
+            raw = raw[: -len("/images")]
+        if not raw.endswith("/v1"):
+            raw = f"{raw}/v1"
+        return raw
+
+    def supports_sequential_images(self) -> bool:
+        """组图只在百炼协议 + wan2.7 下启用；mao OpenAI 协议走逐张。"""
+        if self.uses_mao88888() and self.mao88888_protocol_name() in {
+            "openai",
+            "oai",
+            "images",
+        }:
+            return False
+        return True
 
     def validate_startup(self) -> None:
         WORKS_DIR.mkdir(parents=True, exist_ok=True)

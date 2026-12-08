@@ -136,7 +136,7 @@ async def _render_one_card(work_id: int, card: dict, *, characters: str = "") ->
     ref1 = cards_dir(work_id) / "01_raw.png"
     refs = [ref1] if idx != 1 and ref1.exists() else []
 
-    key = settings.dashscope_key()
+    key = settings.image_api_key()
     try:
         if key:
             await image_gen.generate_image(
@@ -168,7 +168,12 @@ async def _render_all_cards(db: Session, work_id: int) -> None:
     characters = work.characters or ""
     total = len(cards)
     mode = (settings.image_mode or "sequential").strip().lower()
-    use_seq = image_gen.uses_wan27() and mode != "single" and bool(settings.dashscope_key())
+    use_seq = (
+        image_gen.uses_wan27()
+        and mode != "single"
+        and bool(settings.image_api_key())
+        and settings.supports_sequential_images()
+    )
 
     if use_seq:
         await _render_sequential_batches(db, work_id, cards, characters)

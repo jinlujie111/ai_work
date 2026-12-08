@@ -49,7 +49,35 @@ sudo nano /opt/ai_work/weishu/.env
 
 - `WEISHU_TOKEN`（强随机；H5 右上角令牌）
 - `MINIMAX_PERSONAL_API_KEY` 或 DeepSeek/Qwen（故事/分镜）
-- `DASHSCOPE_API_KEY` / `QWEN_API_KEY`（万相出图）
+- 生图（与本地一致，推荐）：
+
+```env
+IMAGE_PROVIDER=mao88888
+WANX_MODEL=wan2.7-image
+IMAGE_MODE=single
+MAO88888_API_KEY=与本地相同
+MAO88888_BASE_URL=https://api.lk888.ai
+MAO88888_PROTOCOL=openai
+MAO88888_QUALITY=standard
+```
+
+健康检查应看到：`image_provider=mao88888`、`image_model=wan2.7-image`、`image_quality=standard`、`image_key_configured=true`。
+
+也可用官方百炼：`IMAGE_PROVIDER=wanx` + `DASHSCOPE_API_KEY`。
+
+### 从 Windows 同步代码（不含 `.env`）
+
+```powershell
+cd d:\code\ai_work\weishu
+.\deploy\aliyun-dev\sync-from-windows.ps1 -SshHost zly-dev
+```
+
+同步后**仍需**在服务器 `/opt/ai_work/weishu/.env` 手改上述生图项（脚本不传密钥），再：
+
+```bash
+sudo systemctl restart weishu-api
+curl -s http://127.0.0.1:7104/health
+```
 
 ## 3. 启动
 
