@@ -28,16 +28,34 @@
   </scroll-view>
 
   <view class="list" wx:if="{{items.length}}">
-    <view class="card" wx:for="{{items}}" wx:key="id" data-id="{{item.id}}" bind:tap="onOpen">
+    <view
+      class="card {{item.owned ? 'card--owned' : ''}}"
+      wx:for="{{items}}"
+      wx:key="id"
+      data-id="{{item.id}}"
+      bind:tap="onOpen"
+    >
       <view class="card__top">
         <view class="card__title">{{item.title}}</view>
         <text class="card__tag">{{item.domainLabel}}</text>
       </view>
-      <view class="card__meta">{{item.moduleCount}} 阶段 · 用过 {{item.useCount}}</view>
-      <view class="card__overview">{{item.overview}}</view>
+      <view class="card__meta">
+        <text>{{item.moduleCount}} 阶段</text>
+        <text wx:if="{{item.estimatedDays}}"> · 约 {{item.estimatedDays}} 天</text>
+        <text wx:if="{{item.owned}}" class="card__owned"> · 学习中</text>
+      </view>
       <view class="card__foot">
-        <text class="card__link">查看详情</text>
+        <text class="card__link">详情</text>
         <button
+          wx:if="{{item.owned}}"
+          class="card__btn card__btn--ghost"
+          size="mini"
+          data-goal-id="{{item.ownedGoalId}}"
+          data-status="{{item.ownedStatus}}"
+          catch:tap="onOpenOwned"
+        >打开</button>
+        <button
+          wx:else
           class="card__btn"
           size="mini"
           data-id="{{item.id}}"

@@ -23,6 +23,53 @@
   margin-bottom: 12rpx;
 }
 
+.next {
+  margin-bottom: 28rpx;
+  padding: 22rpx 24rpx;
+  border-radius: 24rpx;
+  background: var(--accent-soft);
+}
+
+.next__lab {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 8rpx;
+}
+
+.next__name {
+  font-size: 30rpx;
+  font-weight: 650;
+  color: var(--ink-1);
+  line-height: 1.4;
+}
+
+.next__meta {
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: var(--ink-3);
+}
+
+.fold {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  padding: 4rpx 0 8rpx;
+}
+
+.fold__lab {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.fold__chev {
+  font-size: 22rpx;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
 .stage-head {
   display: flex;
   align-items: center;

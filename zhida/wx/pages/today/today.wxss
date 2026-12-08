@@ -201,10 +201,29 @@
   align-items: center;
 }
 
+.pill--soft {
+  background: rgba(232, 238, 236, 0.08);
+  color: var(--ink-3);
+}
+
+.list--inbox {
+  margin-top: 20rpx;
+  opacity: 0.96;
+}
+
+.list__n {
+  font-size: 22rpx;
+  color: var(--ink-3);
+}
+
 .list__add {
   font-size: 24rpx;
   color: var(--accent);
   padding: 8rpx 4rpx;
+}
+
+.void--page {
+  margin-top: 40rpx;
 }
 
 .row {

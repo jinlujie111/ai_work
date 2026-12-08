@@ -42,7 +42,6 @@
 
     <view class="void" wx:else>
       <view class="void__title">还没有技能</view>
-      <view class="void__hint">点右上角「添加」，或完成学习目标后写入</view>
     </view>
   </block>
 
@@ -88,7 +87,6 @@
           </view>
         </view>
       </view>
-      <view class="sd__empty" wx:elif="{{detail.primary}}">完成学习阶段后，模块会出现在这里</view>
     </view>
   </view>
 </view>

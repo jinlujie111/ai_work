@@ -19,7 +19,6 @@
   <view class="card hero">
     <view class="hero__title">{{goal.title}}</view>
     <view class="hero__meta">{{goal.startDate}} → {{goal.deadline}} · 每天 {{goal.dailyMinutes}} 分</view>
-    <view class="hero__base" wx:if="{{goal.baseline}}">{{goal.baseline}}</view>
   </view>
 
   <view class="card" wx:if="{{skillOverview}}">
@@ -62,18 +61,14 @@
           <text class="mod__diff">{{item.difficultyLabel}}</text>
         </view>
         <view class="mod__learn" wx:if="{{item.learn}}">{{item.learn}}</view>
-        <view class="mod__skills" wx:if="{{item.skillsText}}">技能点 · {{item.skillsText}}</view>
+        <view class="mod__skills" wx:if="{{item.skillsText}}">{{item.skillsText}}</view>
         <view class="mats" wx:if="{{item.materials.length}}">
-          <view class="mats__lab">学习材料</view>
           <view class="mat" wx:for="{{item.materials}}" wx:for-item="mat" wx:key="title">
             <text class="mat__title">{{mat.title}}</text>
-            <text class="mat__note" wx:if="{{mat.origin}}">出处 · {{mat.origin}}</text>
-            <text class="mat__note" wx:if="{{mat.howto_find}}">找法 · {{mat.howto_find}}</text>
-            <text class="mat__note" wx:elif="{{mat.note}}">{{mat.note}}</text>
-            <text class="mat__link" wx:if="{{mat.url}}" data-url="{{mat.url}}" catch:tap="onCopyUrl">复制链接</text>
+            <text class="mat__note" wx:if="{{mat.origin}}">{{mat.origin}}</text>
+            <text class="mat__link" wx:if="{{mat.url}}" data-url="{{mat.url}}" catch:tap="onCopyUrl">复制</text>
           </view>
         </view>
-        <view class="mod__skip" wx:if="{{item.skippable}}">可跳过</view>
       </view>
       <view class="mod__check {{item.selected ? 'mod__check--on' : ''}}"></view>
     </view>
@@ -108,7 +103,6 @@
       <text class="card__title">近 3 天任务</text>
       <text class="card__meta">保留 {{previewKept}}/{{previewTasks.length}}</text>
     </view>
-    <view class="card__hint">点掉做不到的任务，再写入日历。任务应带明确完成标准。</view>
     <view
       class="prev {{item.selected ? 'prev--on' : ''}}"
       wx:for="{{previewTasks}}"
@@ -120,7 +114,7 @@
       <view class="prev__body">
         <view class="prev__name">{{item.name}}</view>
         <view class="prev__meta">{{item.estimated_minutes}} 分 · {{item.stage_name}}</view>
-        <view class="prev__done" wx:if="{{item.done_when}}">完成：{{item.done_when}}</view>
+        <view class="prev__done" wx:if="{{item.done_when}}">{{item.done_when}}</view>
       </view>
       <view class="prev__check {{item.selected ? 'prev__check--on' : ''}}"></view>
     </view>
@@ -137,7 +131,6 @@
       </view>
       <view class="stream-modal__meta">
         <text>{{streamPct}}%</text>
-        <text wx:if="{{streamChars}}">已生成 {{streamChars}} 字</text>
       </view>
       <view class="stream-modal__logs" wx:if="{{streamLogs.length}}">
         <view class="stream-modal__log" wx:for="{{streamLogs}}" wx:key="*this">{{item}}</view>

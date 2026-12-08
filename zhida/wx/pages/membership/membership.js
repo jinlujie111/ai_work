@@ -37,7 +37,7 @@ Page({
     const plan = e.currentTarget.dataset.plan;
     wx.showModal({
       title: '开通会员？',
-      content: '开发态开通，不扣款。',
+      content: '',
       success: (res) => {
         if (!res.confirm) return;
         this.setData({ loadingPlan: plan });

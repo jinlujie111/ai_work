@@ -216,7 +216,7 @@ Page({
       (item.content || '').trim() ||
       (item.note || '').trim() ||
       (this.data.detail && this.data.detail.learnContent) ||
-      '暂无详细学习说明';
+      '';
     const origin = materialOrigin.resolveOrigin(item);
     const howtoFind = materialOrigin.resolveHowto(item, origin);
     this.setData({

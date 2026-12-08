@@ -56,6 +56,21 @@
       },
       "doc": "game_live/doc/game-design-spec.md",
       "note": "H5 / 微信小游戏可玩原型"
+    },
+    {
+      "id": "weishu",
+      "name": "微述",
+      "slogan": "一句话，成一组图",
+      "type": "h5",
+      "path": "weishu",
+      "port": 7104,
+      "start": {
+        "cwd": "weishu/server",
+        "command": "d:\\code\\ai_work\\weishu\\server\\.venv\\Scripts\\uvicorn.exe",
+        "args": ["app.main:app", "--host", "0.0.0.0", "--port", "7104"]
+      },
+      "doc": "weishu/doc/product-design.md",
+      "note": "手机 H5 + FastAPI：故事审核→图文卡→半自动发抖音/头条；本地 http://127.0.0.1:7104 ；线上 https://instockdetail.com/ai_work/weishu/"
     }
   ]
 }

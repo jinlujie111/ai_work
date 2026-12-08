@@ -58,9 +58,11 @@ Page({
             title: it.title,
             domain: it.domain || 'generic',
             domainLabel: it.domain_label || it.domainLabel || '综合',
-            overview: it.skill_overview || '通用学习路径',
             moduleCount: it.module_count || 0,
-            useCount: it.use_count || 0
+            estimatedDays: it.estimated_days || 0,
+            owned: !!it.owned,
+            ownedGoalId: it.owned_goal_id || 0,
+            ownedStatus: it.owned_status || ''
           }))
         });
       })
@@ -74,6 +76,17 @@ Page({
     const id = e.currentTarget.dataset.id;
     if (!id) return;
     wx.navigateTo({ url: `/pages/market-detail/market-detail?id=${id}` });
+  },
+
+  onOpenOwned(e) {
+    const id = e.currentTarget.dataset.goalId;
+    const status = (e.currentTarget.dataset.status || '').toLowerCase();
+    if (!id) return;
+    if (status === 'planning') {
+      wx.navigateTo({ url: `/pages/plan-confirm/plan-confirm?id=${id}` });
+      return;
+    }
+    wx.navigateTo({ url: `/pages/goal-detail/goal-detail?id=${id}` });
   },
 
   onUse(e) {

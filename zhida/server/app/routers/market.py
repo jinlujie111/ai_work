@@ -20,6 +20,47 @@ import json
 router = APIRouter(prefix="/api/market", tags=["market"])
 
 
+def _modules_of(item: SkillMarketItem) -> list:
+    from ..market_service import _loads
+
+    blob = _loads(item.modules_json, {})
+    if isinstance(blob, list):
+        return blob
+    mods = blob.get("modules") or []
+    return mods if isinstance(mods, list) else []
+
+
+def _enrich_market_item_for_user(
+    db: Session, user: User, item: SkillMarketItem, *, detail: bool = False
+) -> dict:
+    """列表/详情：补预估天数 + 用户是否已拥有该技能目标。"""
+    from ..market_service import estimate_module_days
+    from ..workflows.goal_dedupe import find_existing_user_goal
+
+    out = serialize_market_item(item, detail=detail)
+    minutes = int(user.daily_minutes_weekday or 60)
+    mods = _modules_of(item)
+    days = estimate_module_days(mods, daily_minutes=minutes) if mods else 14
+    out["estimated_days"] = days
+    existing = find_existing_user_goal(
+        db,
+        user.id,
+        raw_text=item.title or "",
+        title=item.title or "",
+        skill_name=item.skill_name or "",
+        market_id=item.id,
+    )
+    if existing:
+        out["owned"] = True
+        out["owned_goal_id"] = existing.id
+        out["owned_status"] = existing.status
+    else:
+        out["owned"] = False
+        out["owned_goal_id"] = 0
+        out["owned_status"] = ""
+    return out
+
+
 @router.get("")
 def market_list(
     q: str = Query(default=""),
@@ -30,7 +71,7 @@ def market_list(
     categories = list_market_categories(db)
     items = list_market_items(db, q=q, domain=domain, limit=80)
     return {
-        "items": [serialize_market_item(it) for it in items],
+        "items": [_enrich_market_item_for_user(db, user, it) for it in items],
         "categories": categories,
         # 兼容旧前端
         "domains": [c["key"] for c in categories],
@@ -47,7 +88,7 @@ def market_detail(
     item = db.get(SkillMarketItem, item_id)
     if not item or item.status != "active":
         raise HTTPException(status_code=404, detail="not found")
-    return {"item": serialize_market_item(item, detail=True)}
+    return {"item": _enrich_market_item_for_user(db, user, item, detail=True)}
 
 
 @router.post("/{item_id}/use")

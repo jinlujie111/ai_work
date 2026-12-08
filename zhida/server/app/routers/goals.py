@@ -79,11 +79,27 @@ def list_goals(user: User = Depends(get_current_user), db: Session = Depends(get
         done = len([t for t in tasks if t.status == "done"])
         stages = stages_by_goal.get(g.id) or []
         current = next((s for s in stages if s.status != "done"), stages[0] if stages else None)
+        # 下一步：最近一条未完成任务（按 planned_date / sort_order）
+        open_tasks = [t for t in tasks if (t.status or "") != "done"]
+        open_tasks.sort(
+            key=lambda t: (
+                t.planned_date or "9999-99-99",
+                int(getattr(t, "sort_order", None) or 0),
+                t.id or 0,
+            )
+        )
+        nxt = open_tasks[0] if open_tasks else None
+        next_name = (nxt.name or "").strip() if nxt else ""
+        if len(next_name) > 28:
+            next_name = next_name[:28] + "…"
         out.append(
             {
                 **serialize_goal(g),
                 "progress": int(round(done * 100 / len(tasks))) if tasks else 0,
                 "stage_name": current.name if current else "未拆解",
+                "next_task": next_name,
+                "next_task_date": (nxt.planned_date or "") if nxt else "",
+                "open_task_count": len(open_tasks),
             }
         )
     return {"items": out}

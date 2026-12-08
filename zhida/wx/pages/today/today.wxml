@@ -9,7 +9,6 @@
       <view class="card__stat">
         <text class="card__n">{{weekCount}}</text>
         <text class="card__unit">项</text>
-        <text class="card__sub">接下来 7 天</text>
       </view>
     </view>
     <view class="wave" wx:if="{{weekDays.length}}">
@@ -34,47 +33,67 @@
     <view class="sec__date">{{fullDate}}</view>
   </view>
 
-  <view class="card list">
+  <view class="card list" wx:if="{{learnTasks.length}}">
     <view class="list__head">
       <view class="list__left">
-        <view class="pill-n" wx:if="{{totalCount}}">{{totalCount}}</view>
-        <view class="pill">待办</view>
+        <view class="pill-n">{{learnOpenCount}}</view>
+        <view class="pill">学习</view>
       </view>
-      <text class="list__add" bind:tap="onAddTask">+ 新任务</text>
     </view>
-
-    <block wx:if="{{tasks.length}}">
+    <view
+      class="row {{item.status === 'done' ? 'row--done' : ''}}"
+      wx:for="{{learnTasks}}"
+      wx:key="id"
+    >
       <view
-        class="row {{item.status === 'done' ? 'row--done' : ''}}"
-        wx:for="{{tasks}}"
-        wx:key="id"
-      >
-        <view
-          class="check {{item.status === 'done' ? 'check--on' : ''}}"
-          data-id="{{item.id}}"
-          catch:tap="onToggle"
-        ></view>
-        <view class="row__main" data-id="{{item.id}}" bind:tap="onOpenTask">
-          <view class="row__cat">
-            <text>{{item.goalTitle}}</text>
-            <text class="prio-tag prio-tag--{{item.priority}}" wx:if="{{item.priorityLabel}}">{{item.priorityLabel}}</text>
-          </view>
-          <view class="row__name">{{item.name}}</view>
-          <view class="row__mins" wx:if="{{!item.isInbox}}">
-            <text wx:if="{{item.stageNo}}">第 {{item.stageNo}}/{{item.stageTotal}} 阶段 · </text>
-            {{item.estimatedMinutes}} 分
-          </view>
-          <view class="row__mins" wx:else>快速待办</view>
+        class="check {{item.status === 'done' ? 'check--on' : ''}}"
+        data-id="{{item.id}}"
+        catch:tap="onToggle"
+      ></view>
+      <view class="row__main" data-id="{{item.id}}" bind:tap="onOpenTask">
+        <view class="row__cat">
+          <text>{{item.goalTitleShort}}</text>
+          <text class="prio-tag prio-tag--{{item.priority}}" wx:if="{{item.priorityLabel}}">{{item.priorityLabel}}</text>
         </view>
-        <view class="row__more" wx:if="{{item.status !== 'done'}}" data-id="{{item.id}}" catch:tap="onMore">···</view>
+        <view class="row__name">{{item.nameShort}}</view>
+        <view class="row__mins">
+          <text wx:if="{{item.stageNo}}">第 {{item.stageNo}}/{{item.stageTotal}} 阶段 · </text>
+          {{item.estimatedMinutes}} 分
+        </view>
       </view>
-    </block>
-
-    <view class="void" wx:else>
-      <view class="void__orb"></view>
-      <view class="void__title">今天没有任务</view>
-      <view class="void__cta" bind:tap="onAddTask">+ 新任务</view>
+      <view class="row__more" wx:if="{{item.status !== 'done'}}" data-id="{{item.id}}" catch:tap="onMore">···</view>
     </view>
+  </view>
+
+  <view class="card list list--inbox" wx:if="{{inboxTasks.length}}">
+    <view class="list__head">
+      <view class="list__left">
+        <view class="pill pill--soft">收集箱</view>
+        <text class="list__n">{{inboxTasks.length}}</text>
+      </view>
+      <text class="list__add" bind:tap="onAddTask">+ 记下</text>
+    </view>
+    <view
+      class="row {{item.status === 'done' ? 'row--done' : ''}}"
+      wx:for="{{inboxTasks}}"
+      wx:key="id"
+    >
+      <view
+        class="check {{item.status === 'done' ? 'check--on' : ''}}"
+        data-id="{{item.id}}"
+        catch:tap="onToggle"
+      ></view>
+      <view class="row__main" data-id="{{item.id}}" bind:tap="onOpenTask">
+        <view class="row__name">{{item.nameShort}}</view>
+      </view>
+      <view class="row__more" wx:if="{{item.status !== 'done'}}" data-id="{{item.id}}" catch:tap="onMore">···</view>
+    </view>
+  </view>
+
+  <view class="void void--page" wx:if="{{!learnTasks.length && !inboxTasks.length}}">
+    <view class="void__orb"></view>
+    <view class="void__title">今天没有任务</view>
+    <view class="void__cta" bind:tap="onAddTask">+ 记下待办</view>
   </view>
 
   <view class="fab" bind:tap="onAddTask">+</view>
@@ -133,13 +152,11 @@
                 <view class="ts__mat-ico">材</view>
                 <view class="ts__mat-body">
                   <text class="ts__mat-title">{{item.title}}</text>
-                  <text class="ts__mat-note" wx:if="{{item.origin}}">出处 · {{item.origin}}</text>
-                  <text class="ts__mat-note" wx:elif="{{item.note}}">{{item.note}}</text>
+                  <text class="ts__mat-note" wx:if="{{item.origin}}">{{item.origin}}</text>
                 </view>
                 <view class="ts__mat-btn">查看</view>
               </view>
             </block>
-            <view class="ts__empty" wx:else>暂无学习材料</view>
           </view>
         </block>
       </scroll-view>

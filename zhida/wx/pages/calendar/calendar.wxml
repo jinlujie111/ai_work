@@ -57,7 +57,6 @@
               <text wx:if="{{item.stageNo}}">第 {{item.stageNo}}/{{item.stageTotal}} 阶段 · </text>
               {{item.estimatedMinutes}} 分
             </view>
-            <view class="task__mins" wx:else>快速待办</view>
           </view>
         </view>
         <view class="sheet__sum">合计 {{dayMinutes}} 分</view>
@@ -125,13 +124,11 @@
                 <view class="ts__mat-ico">材</view>
                 <view class="ts__mat-body">
                   <text class="ts__mat-title">{{item.title}}</text>
-                  <text class="ts__mat-note" wx:if="{{item.origin}}">出处 · {{item.origin}}</text>
-                  <text class="ts__mat-note" wx:elif="{{item.note}}">{{item.note}}</text>
+                  <text class="ts__mat-note" wx:if="{{item.origin}}">{{item.origin}}</text>
                 </view>
                 <view class="ts__mat-btn">查看</view>
               </view>
             </block>
-            <view class="ts__empty" wx:else>暂无学习材料</view>
           </view>
         </block>
       </scroll-view>

@@ -109,10 +109,9 @@ Page({
     }
     const intent = goalIntent.classifyGoalIntent(rawText);
     if (!intent.allow_llm) {
-      wx.showModal({
-        title: '仅支持学习技能类',
-        content: intent.reason || goalIntent.REJECT_MSG,
-        showCancel: false
+      wx.showToast({
+        title: intent.reason || goalIntent.REJECT_MSG,
+        icon: 'none'
       });
       return;
     }

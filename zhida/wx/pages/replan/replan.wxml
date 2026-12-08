@@ -12,7 +12,7 @@
     </view>
     <textarea
       class="area"
-      placeholder="补充（可选）"
+      placeholder="补充"
       value="{{note}}"
       bindinput="onNote"
       maxlength="200"

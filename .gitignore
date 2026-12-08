@@ -36,3 +36,6 @@ Thumbs.db
 # agent / local tool caches
 .cursor/
 **/agent-tools/
+
+# weishu 本地库与生成媒体
+weishu/data/

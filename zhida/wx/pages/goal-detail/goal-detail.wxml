@@ -8,40 +8,10 @@
     <view class="zd-body" wx:if="{{goal.description}}">{{goal.description}}</view>
   </view>
 
-  <view class="zd-sec" wx:if="{{learningPath.knowledge.length}}">
-    <view class="zd-sec__head">学什么</view>
-    <view class="line" wx:for="{{learningPath.knowledge}}" wx:key="*this">{{item}}</view>
-    <block wx:if="{{learningPath.frameworks.length}}">
-      <view class="zd-sec__head sub">框架</view>
-      <view class="line" wx:for="{{learningPath.frameworks}}" wx:key="name">{{item.name}}</view>
-    </block>
-  </view>
-
-  <view class="zd-sec" wx:if="{{resources.length}}">
-    <view class="zd-sec__head">资料</view>
-    <view
-      class="res"
-      wx:for="{{resources}}"
-      wx:key="title"
-      data-index="{{index}}"
-      bind:tap="onOpenResource"
-    >
-      <view class="res__main">
-        <view class="res__title">{{item.title}}</view>
-        <view class="zd-muted">{{item.type_label || item.type}}{{item.origin ? ' · 出处 ' + item.origin : (item.note ? ' · ' + item.note : '')}}</view>
-      </view>
-      <text class="link">查看</text>
-    </view>
-  </view>
-
-  <view class="zd-sec" wx:if="{{chartBars.length}}">
-    <view class="bar-row" wx:for="{{chartBars}}" wx:key="id">
-      <text class="bar-name">{{item.name}}</text>
-      <view class="bar-track">
-        <view class="bar-fill" style="width: {{item.pct}}%;"></view>
-      </view>
-      <text class="zd-muted">{{item.label}}</text>
-    </view>
+  <view class="next" wx:if="{{nextTask}}">
+    <view class="next__lab">下一步</view>
+    <view class="next__name">{{nextTask.name}}</view>
+    <view class="next__meta" wx:if="{{nextTask.plannedDate}}">{{nextTask.plannedDate}}</view>
   </view>
 
   <view class="zd-sec" wx:for="{{stages}}" wx:key="id">
@@ -67,21 +37,78 @@
     </view>
   </view>
 
-  <view class="zd-sec" wx:if="{{versions.length}}">
-    <view class="zd-sec__head">计划版本</view>
-    <view class="ver" wx:for="{{versions}}" wx:key="id">
-      <view class="ver__main">
-        <view>v{{item.version}} · {{item.reason}}</view>
-        <view class="zd-muted">{{item.createdAt}}</view>
-      </view>
-      <view
-        class="link"
-        wx:if="{{goal.status === 'active' || goal.status === 'planning'}}"
-        data-id="{{item.id}}"
-        data-version="{{item.version}}"
-        bind:tap="onRollback"
-      >回滚</view>
+  <view class="zd-sec" wx:if="{{learningPath.knowledge.length}}">
+    <view class="fold" bind:tap="onTogglePath">
+      <text class="fold__lab">学什么</text>
+      <text class="fold__chev">{{pathOpen ? '收起' : '展开'}}</text>
     </view>
+    <block wx:if="{{pathOpen}}">
+      <view class="line" wx:for="{{learningPath.knowledge}}" wx:key="*this">{{item}}</view>
+      <block wx:if="{{learningPath.frameworks.length}}">
+        <view class="zd-sec__head sub">框架</view>
+        <view class="line" wx:for="{{learningPath.frameworks}}" wx:key="name">{{item.name}}</view>
+      </block>
+    </block>
+  </view>
+
+  <view class="zd-sec" wx:if="{{resources.length}}">
+    <view class="fold" bind:tap="onToggleResources">
+      <text class="fold__lab">资料 {{resources.length}}</text>
+      <text class="fold__chev">{{resourcesOpen ? '收起' : '展开'}}</text>
+    </view>
+    <block wx:if="{{resourcesOpen}}">
+      <view
+        class="res"
+        wx:for="{{resources}}"
+        wx:key="title"
+        data-index="{{index}}"
+        bind:tap="onOpenResource"
+      >
+        <view class="res__main">
+          <view class="res__title">{{item.title}}</view>
+          <view class="zd-muted" wx:if="{{item.origin}}">{{item.origin}}</view>
+        </view>
+        <text class="link">查看</text>
+      </view>
+    </block>
+  </view>
+
+  <view class="zd-sec" wx:if="{{chartBars.length}}">
+    <view class="fold" bind:tap="onToggleChart">
+      <text class="fold__lab">阶段进度</text>
+      <text class="fold__chev">{{chartOpen ? '收起' : '展开'}}</text>
+    </view>
+    <block wx:if="{{chartOpen}}">
+      <view class="bar-row" wx:for="{{chartBars}}" wx:key="id">
+        <text class="bar-name">{{item.name}}</text>
+        <view class="bar-track">
+          <view class="bar-fill" style="width: {{item.pct}}%;"></view>
+        </view>
+        <text class="zd-muted">{{item.label}}</text>
+      </view>
+    </block>
+  </view>
+
+  <view class="zd-sec" wx:if="{{versions.length}}">
+    <view class="fold" bind:tap="onToggleVersions">
+      <text class="fold__lab">计划版本 {{versions.length}}</text>
+      <text class="fold__chev">{{versionsOpen ? '收起' : '展开'}}</text>
+    </view>
+    <block wx:if="{{versionsOpen}}">
+      <view class="ver" wx:for="{{versions}}" wx:key="id">
+        <view class="ver__main">
+          <view>v{{item.version}} · {{item.reason}}</view>
+          <view class="zd-muted">{{item.createdAt}}</view>
+        </view>
+        <view
+          class="link"
+          wx:if="{{goal.status === 'active' || goal.status === 'planning'}}"
+          data-id="{{item.id}}"
+          data-version="{{item.version}}"
+          bind:tap="onRollback"
+        >回滚</view>
+      </view>
+    </block>
   </view>
 
   <view class="foot">

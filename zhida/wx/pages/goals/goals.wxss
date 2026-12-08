@@ -141,6 +141,13 @@
   line-height: 1.35;
 }
 
+.item__next {
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: var(--accent);
+  line-height: 1.4;
+}
+
 .item__meta {
   margin-top: 8rpx;
   font-size: 22rpx;

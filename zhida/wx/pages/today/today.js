@@ -24,12 +24,32 @@ function parseYmd(s) {
   return { y: d.getFullYear(), m: d.getMonth() + 1, day: d.getDate(), wd: d.getDay() };
 }
 
+function clipOneLine(text, max) {
+  const s = String(text || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!s) return '';
+  return s.length > max ? `${s.slice(0, max)}…` : s;
+}
+
+function shortGoalTitle(title, isInbox) {
+  if (isInbox) return '收集箱';
+  let s = String(title || '')
+    .replace(/^\s*(学习|掌握|了解|入门)\s*/u, '')
+    .replace(/\s*\d+\s*天\s*$/u, '')
+    .trim();
+  return clipOneLine(s || title || '目标', 10);
+}
+
 Page({
   data: {
     today: '',
     monthDay: '',
     fullDate: '',
     tasks: [],
+    learnTasks: [],
+    inboxTasks: [],
+    learnOpenCount: 0,
     activeGoals: [],
     doneCount: 0,
     totalCount: 0,
@@ -130,9 +150,11 @@ Page({
           return {
             id: t.id,
             name: t.name,
+            nameShort: clipOneLine(t.name, 22),
             status: t.status,
             estimatedMinutes: t.estimated_minutes,
             goalTitle: t.goal_title,
+            goalTitleShort: shortGoalTitle(t.goal_title, isInbox),
             goalId: t.goal_id,
             plannedDate: t.planned_date,
             stageNo: isInbox ? 0 : t.stage_no || 0,
@@ -145,9 +167,15 @@ Page({
             resources: isInbox ? [] : resources
           };
         });
+        const learnTasks = tasks.filter((t) => !t.isInbox);
+        const inboxTasks = tasks.filter((t) => t.isInbox);
+        const learnOpenCount = learnTasks.filter((t) => t.status !== 'done').length;
 
         this.setData({
           tasks,
+          learnTasks,
+          inboxTasks,
+          learnOpenCount,
           activeGoals: todayData.active_goals || [],
           doneCount: todayData.done_count,
           totalCount: todayData.total_count,
@@ -213,7 +241,7 @@ Page({
       (item.content || '').trim() ||
       (item.note || '').trim() ||
       (this.data.detail && this.data.detail.learnContent) ||
-      '暂无详细学习说明';
+      '';
     const origin = materialOrigin.resolveOrigin(item);
     const howtoFind = materialOrigin.resolveHowto(item, origin);
     this.setData({

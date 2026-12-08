@@ -7,7 +7,7 @@
   <textarea
     class="area"
     maxlength="500"
-    placeholder="我想学……例如：Python 数据分析、雅思口语"
+    placeholder="我想学……"
     value="{{rawText}}"
     bindinput="onInput"
     auto-height
@@ -25,7 +25,6 @@
       </view>
       <view class="stream-modal__meta">
         <text>{{streamPct}}%</text>
-        <text wx:if="{{streamChars}}">已生成 {{streamChars}} 字</text>
       </view>
       <view class="stream-modal__logs" wx:if="{{streamLogs.length}}">
         <view class="stream-modal__log" wx:for="{{streamLogs}}" wx:key="*this">{{item}}</view>

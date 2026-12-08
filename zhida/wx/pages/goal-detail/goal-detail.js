@@ -21,6 +21,11 @@ Page({
     progress: 0,
     statusLabel: '',
     chartBars: [],
+    nextTask: null,
+    pathOpen: false,
+    resourcesOpen: false,
+    chartOpen: false,
+    versionsOpen: false,
     sharing: false,
     shareCode: '',
     shareTitle: '',
@@ -28,6 +33,22 @@ Page({
   },
 
   noop() {},
+
+  onTogglePath() {
+    this.setData({ pathOpen: !this.data.pathOpen });
+  },
+
+  onToggleResources() {
+    this.setData({ resourcesOpen: !this.data.resourcesOpen });
+  },
+
+  onToggleChart() {
+    this.setData({ chartOpen: !this.data.chartOpen });
+  },
+
+  onToggleVersions() {
+    this.setData({ versionsOpen: !this.data.versionsOpen });
+  },
 
   onLoad(q) {
     this.setData({ goalId: q.id });
@@ -65,6 +86,16 @@ Page({
             label: `${d}/${tasks.length}`
           };
         });
+        const openTasks = all
+          .filter((t) => (t.status || '') !== 'done')
+          .slice()
+          .sort((a, b) => {
+            const da = a.planned_date || '9999-99-99';
+            const db = b.planned_date || '9999-99-99';
+            if (da !== db) return da < db ? -1 : 1;
+            return (a.id || 0) - (b.id || 0);
+          });
+        const nxt = openTasks[0];
         this.setData({
           goal: {
             title: data.goal.title,
@@ -113,6 +144,9 @@ Page({
             reason: v.reason || '调整',
             createdAt: (v.created_at || '').replace('T', ' ').slice(0, 19)
           })),
+          nextTask: nxt
+            ? { name: nxt.name || '', plannedDate: nxt.planned_date || '' }
+            : null,
           progress,
           statusLabel: STATUS_LABEL[data.goal.status] || data.goal.status,
           chartBars
@@ -129,7 +163,7 @@ Page({
     const content =
       (item.content || '').trim() ||
       (item.note || '').trim() ||
-      '暂无详细学习说明，可结合阶段任务练习。';
+      '';
     const origin = materialOrigin.resolveOrigin(item);
     const howtoFind = materialOrigin.resolveHowto(item, origin);
     this.setData({
@@ -246,7 +280,6 @@ Page({
   onCompleteGoal() {
     wx.showModal({
       title: '完成学习目标？',
-      content: '完成后可写入技能。',
       success: (res) => {
         if (!res.confirm) return;
         api
@@ -266,7 +299,6 @@ Page({
 
   onPause() {
     wx.showActionSheet({
-      alertText: '暂停后离开今日/日历，仍占免费名额',
       itemList: ['暂停并重排其他目标日历', '仅暂停，不重排'],
       success: (res) => {
         if (res.tapIndex === 0) this._pause(true);

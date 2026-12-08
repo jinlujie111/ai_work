@@ -8,6 +8,26 @@ const STATUS_LABEL = {
   terminated: '已终止'
 };
 
+function normTitle(t) {
+  return String(t || '')
+    .toLowerCase()
+    .replace(/\s+/g, '')
+    .replace(/入门|学习|掌握|了解|\d+天/g, '');
+}
+
+/** 已结束列表：同名只留最新一条 */
+function dedupeFinished(items) {
+  const seen = new Set();
+  const out = [];
+  for (const g of items) {
+    const key = normTitle(g.title) || `id:${g.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(g);
+  }
+  return out;
+}
+
 Page({
   data: {
     pendingGoals: [],
@@ -43,6 +63,8 @@ Page({
           statusLabel: STATUS_LABEL[g.status] || g.status,
           progress: g.progress || 0,
           stageName: g.stage_name || '未拆解',
+          nextTask: g.next_task || '',
+          nextTaskDate: g.next_task_date || '',
           priorityRank: g.priority_rank || 100
         }));
         const pendingGoals = items.filter((g) => g.status === 'planning');
@@ -51,8 +73,10 @@ Page({
           .sort((a, b) => a.priorityRank - b.priorityRank)
           .map((g, idx) => ({ ...g, priorityLabel: `优先 ${idx + 1}` }));
         const pausedGoals = items.filter((g) => g.status === 'paused');
-        const otherGoals = items.filter(
-          (g) => !['active', 'planning', 'paused'].includes(g.status)
+        const otherGoals = dedupeFinished(
+          items
+            .filter((g) => !['active', 'planning', 'paused'].includes(g.status))
+            .sort((a, b) => b.id - a.id)
         );
         const parts = [];
         if (activeGoals.length) parts.push(`进行中 ${activeGoals.length}`);
@@ -88,7 +112,6 @@ Page({
       wx.showToast({ title: '至少两个进行中目标', icon: 'none' });
       return;
     }
-    // 逐步选择：第1优先、第2优先…
     const remaining = goals.slice();
     const ordered = [];
     const pickNext = () => {

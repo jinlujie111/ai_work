@@ -52,12 +52,13 @@
             <text class="item__prio" wx:if="{{activeGoals.length > 1}}">{{item.priorityLabel}}</text>
             {{item.title}}
           </view>
+          <view class="item__next" wx:if="{{item.nextTask}}">下一步 · {{item.nextTask}}</view>
           <view class="item__meta">{{item.stageName}} · 截止 {{item.deadline}}</view>
-          <view class="item__track">
+          <view class="item__track" wx:if="{{item.progress > 0}}">
             <view class="item__fill" style="width: {{item.progress}}%;"></view>
           </view>
         </view>
-        <view class="item__pct">{{item.progress}}%</view>
+        <view class="item__pct" wx:if="{{item.progress > 0}}">{{item.progress}}%</view>
       </view>
     </view>
     <view class="empty" wx:else>

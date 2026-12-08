@@ -6,7 +6,9 @@ Page({
   data: {
     itemId: '',
     item: null,
-    using: false
+    using: false,
+    scenariosOpen: false,
+    resourcesOpen: false
   },
 
   onLoad(q) {
@@ -30,7 +32,8 @@ Page({
           skillsText: (m.skills || []).join('、'),
           difficultyLabel:
             m.difficulty === 'easy' ? '入门' : m.difficulty === 'hard' ? '进阶' : '进阶练习',
-          materials: m.materials || m.resources || []
+          materials: m.materials || m.resources || [],
+          matsOpen: false
         }));
         this.setData({
           item: {
@@ -42,11 +45,32 @@ Page({
             resources: it.resources || [],
             modules,
             moduleCount: modules.length,
-            useCount: it.use_count || 0
-          }
+            estimatedDays: it.estimated_days || 0,
+            owned: !!it.owned,
+            ownedGoalId: it.owned_goal_id || 0,
+            ownedStatus: it.owned_status || ''
+          },
+          scenariosOpen: false,
+          resourcesOpen: false
         });
       })
       .catch((err) => wx.showToast({ title: err.message || '加载失败', icon: 'none' }));
+  },
+
+  onToggleMats(e) {
+    const key = e.currentTarget.dataset.key;
+    const modules = (this.data.item.modules || []).map((m) =>
+      m.key === key ? { ...m, matsOpen: !m.matsOpen } : m
+    );
+    this.setData({ 'item.modules': modules });
+  },
+
+  onToggleScenarios() {
+    this.setData({ scenariosOpen: !this.data.scenariosOpen });
+  },
+
+  onToggleResources() {
+    this.setData({ resourcesOpen: !this.data.resourcesOpen });
   },
 
   onCopyUrl(e) {
@@ -59,6 +83,17 @@ Page({
       data: url,
       success: () => wx.showToast({ title: '链接已复制', icon: 'success' })
     });
+  },
+
+  onOpenOwned() {
+    const id = this.data.item && this.data.item.ownedGoalId;
+    const status = ((this.data.item && this.data.item.ownedStatus) || '').toLowerCase();
+    if (!id) return;
+    if (status === 'planning') {
+      wx.redirectTo({ url: `/pages/plan-confirm/plan-confirm?id=${id}` });
+      return;
+    }
+    wx.redirectTo({ url: `/pages/goal-detail/goal-detail?id=${id}` });
   },
 
   onUse() {

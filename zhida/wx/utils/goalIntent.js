@@ -9,8 +9,7 @@ const PLANNING_OR_ERRAND =
 const LEARNING_SKILL =
   /(学|学习|学会|掌握|提升|入门|进阶|练习|备考|考证|技能|课程|训练|练琴|健身|英语|英文|编程|代码|python|java|javascript|typescript|go语言|excel|ppt|ai|人工智能|机器学习|深度学习|大模型|算法|数据结构|阅读|写作|考研|雅思|托福|科目[一二]|驾照理论|刷题|背单词|听力|口语|乐理|画画|素描|摄影|剪辑|设计|前端|后端|数据分析|钢琴|吉他|游泳|跑步训练|力量训练|减脂|增肌|how\s*to|tutorial|learn)/i;
 
-const REJECT_MSG =
-  '当前系统仅支持「学习技能类」目标，不支持旅行、办事、日常事务规划等。请改成例如：学 Python 数据分析、练雅思口语、备考科目一。';
+const REJECT_MSG = '仅支持学习技能类目标';
 
 function classifyGoalIntent(text) {
   const t = String(text || '').trim();

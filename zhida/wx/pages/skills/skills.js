@@ -354,7 +354,7 @@ Page({
     const id = e.currentTarget.dataset.id;
     wx.showModal({
       title: '归档该条目？',
-      content: '归档后不再用于新建学习目标时读档。',
+      content: '',
       success: (res) => {
         if (!res.confirm) return;
         api
