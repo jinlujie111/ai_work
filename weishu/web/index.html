@@ -2,121 +2,138 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
-  <meta name="theme-color" content="#e7ece7" />
-  <title>微述 · 一句话，成一组图</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#eef0ec" />
+  <title>微述 · 工作台</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="static/styles.css" />
 </head>
-<body data-finesse="h5-a1-sage-ledger-2026-12-04" data-public-base="/ai_work/weishu">
-  <div class="phone">
-    <header class="status" aria-hidden="true">
-      <span class="status-time" id="status-time">9:41</span>
-      <span class="status-icons">微述</span>
-    </header>
-
-    <div id="run-strip" class="run-strip idle" role="status">
-      <span class="run-dot" aria-hidden="true"></span>
-      <div class="run-copy">
-        <strong id="run-title">就绪</strong>
-        <span id="run-sub">写一句灵感，生成可发抖音/头条的图文组</span>
+<body data-finesse="desk-ai-console-sage-ledger-2026-12-08" data-public-base="/ai_work/weishu">
+  <div class="desk" id="desk">
+    <!-- LEFT: queue -->
+    <aside class="rail" aria-label="作品队列">
+      <div class="rail-brand">
+        <div class="rail-title">微述</div>
+        <p class="rail-tag">一句话，成一组图</p>
       </div>
-    </div>
+      <div class="rail-section">
+        <div class="rail-label">作品队列</div>
+        <ul id="work-list" class="queue"></ul>
+        <p id="list-empty" class="rail-empty">还没有作品</p>
+      </div>
+      <div class="rail-foot">
+        <button type="button" id="btn-token" class="rail-ghost">令牌</button>
+      </div>
+    </aside>
 
-    <div id="app">
-      <header class="top">
-        <div class="brand-block">
-          <div class="brand">微述</div>
-          <p class="tagline">一句话，成一组图</p>
+    <!-- CENTER: run stream -->
+    <section class="stream-col" aria-label="运行流">
+      <header class="stream-top">
+        <div class="run-badge" id="run-badge" data-mode="idle">
+          <span class="run-dot" aria-hidden="true"></span>
+          <div>
+            <strong id="run-title">就绪</strong>
+            <span id="run-sub">写一句灵感，开始一组头条图文</span>
+          </div>
         </div>
-        <button type="button" id="btn-token" class="icon-btn" aria-label="访问令牌">令牌</button>
+        <div class="stream-top-actions">
+          <button type="button" id="btn-stop" class="btn-stop" disabled title="生成在服务端继续；停止仅暂停本页跟踪">停止跟踪</button>
+          <button type="button" id="btn-rail-toggle" class="icon-btn mobile-only" aria-label="打开队列">队列</button>
+          <button type="button" id="btn-aside-toggle" class="icon-btn mobile-only" aria-label="打开预览">预览</button>
+        </div>
       </header>
 
-      <main>
-        <section id="view-home" class="view">
-          <label class="field">
-            <span>灵感</span>
-            <textarea id="inspiration" rows="5" placeholder="例：小时候爸深夜带回甘蔗，当了爸爸后我才懂…"></textarea>
-          </label>
-          <button type="button" id="btn-create" class="primary block">生成故事</button>
+      <div class="stream-scroll" id="stream-scroll">
+        <div id="stream-empty" class="stream-empty">
+          <h1>今日一篇</h1>
+          <p>输入灵感 → 审故事 → 分镜出图 → 复制发头条。左侧队列，右侧成片。</p>
+        </div>
+        <div id="run-stream" class="run-stream hidden" aria-live="polite"></div>
+      </div>
 
-          <div class="list-head">
-            <span>最近作品</span>
+      <footer class="composer">
+        <label class="sr-only" for="inspiration">灵感</label>
+        <textarea id="inspiration" rows="2" placeholder="例：小时候爸深夜带回甘蔗，当了爸爸后我才懂…"></textarea>
+        <button type="button" id="btn-create" class="primary">生成故事</button>
+      </footer>
+    </section>
+
+    <!-- RIGHT: artifact / publish -->
+    <aside class="aside" id="aside" aria-label="成片与发布">
+      <div class="aside-head">
+        <span>成片 / 发布</span>
+        <button type="button" id="btn-aside-close" class="icon-btn mobile-only" aria-label="关闭">×</button>
+      </div>
+      <div id="aside-idle" class="aside-idle">
+        <p>选中左侧作品后，这里显示故事摘要、分镜预览与发头条动作。</p>
+      </div>
+      <div id="aside-body" class="aside-body hidden">
+        <div class="receipt" id="receipt"></div>
+        <div class="aside-story">
+          <div class="kicker">故事</div>
+          <h2 id="aside-title"></h2>
+          <pre id="aside-story" class="story-snip"></pre>
+          <div id="aside-topics" class="topics"></div>
+        </div>
+        <div class="aside-cards">
+          <div class="kicker">分镜预览</div>
+          <div id="aside-cards" class="aside-card-grid"></div>
+        </div>
+        <div id="aside-publish" class="aside-publish hidden">
+          <div class="kicker">发布到平台</div>
+          <p class="pub-note">个人号无官方直发接口；下面是半自动：复制文案 → 存图 → 打开 App 粘贴。勿用模拟点击，易封号。</p>
+          <div class="plat-tabs" role="tablist">
+            <button type="button" class="plat-tab active" data-plat="toutiao" role="tab" aria-selected="true">今日头条</button>
+            <button type="button" class="plat-tab" data-plat="douyin" role="tab" aria-selected="false">抖音图文</button>
           </div>
-          <ul id="work-list" class="work-list"></ul>
-          <p id="list-empty" class="empty-hint hidden">还没有作品。上面写一句真实小事即可。</p>
-        </section>
-
-        <section id="view-work" class="view hidden">
-          <button type="button" id="btn-back" class="ghost back">← 返回列表</button>
-
-          <div class="pipe" id="work-pipe" aria-label="流程进度">
-            <span data-step="story">故事</span>
-            <span data-step="cards">分镜</span>
-            <span data-step="publish">发布</span>
-          </div>
-
-          <div class="status-row">
-            <span id="work-status" class="pill">—</span>
-            <span id="work-progress" class="muted"></span>
-          </div>
-          <p id="work-error" class="error hidden"></p>
-
-          <div id="panel-story" class="panel hidden">
-            <div class="panel-kicker">待你确认的故事</div>
-            <h2 id="story-title"></h2>
-            <pre id="story-body" class="story"></pre>
-            <div id="story-topics" class="topics"></div>
-            <div class="actions desk-actions" id="story-actions">
-              <button type="button" id="btn-approve-story" class="primary">通过并分镜出图</button>
-              <button type="button" id="btn-reject-story" class="danger">打回重写</button>
-              <button type="button" id="btn-regen-story" class="ghost">仅重写故事</button>
-            </div>
-          </div>
-
-          <div id="panel-cards" class="panel hidden">
-            <div class="panel-kicker">图文成片</div>
-            <div class="cards-meta">
-              <span id="cards-count"></span>
-            </div>
-            <div id="cards-scroller" class="cards-scroller"></div>
-            <div class="actions desk-actions" id="cards-actions">
-              <button type="button" id="btn-approve-cards" class="primary">图文通过，做发布包</button>
-              <button type="button" id="btn-recompose-cards" class="ghost">补压旁白</button>
-              <button type="button" id="btn-regen-cards" class="ghost">整组分镜重来</button>
-            </div>
-          </div>
-
-          <div id="panel-publish" class="panel hidden">
-            <div class="panel-kicker">手机发头条</div>
-            <h2>素材已就绪</h2>
-            <p class="muted">个人号建议半自动：先复制文案，再按序把图片存到相册，打开今日头条粘贴发布。</p>
-            <ol class="steps-phone" id="publish-steps">
-              <li><strong>① 复制整段文案</strong>（标题+正文+话题，一次搞定）</li>
-              <li><strong>② 保存图片到相册</strong>（按 01→末张顺序）</li>
-              <li><strong>③ 打开今日头条</strong> → 发微头条 → 从相册按序选图 → 粘贴 → 发布</li>
+          <div id="plat-panel-toutiao" class="plat-panel">
+            <ol class="pub-steps" id="steps-toutiao">
+              <li data-step="copy">① 复制微头条文案</li>
+              <li data-step="images">② 按序保存图片到相册</li>
+              <li data-step="open">③ 打开头条 → 发微头条 → 选图粘贴</li>
             </ol>
-            <div class="actions desk-actions" id="publish-actions">
-              <button type="button" id="btn-copy-toutiao" class="primary">一键复制头条文案</button>
-              <button type="button" id="btn-share-images" class="primary">分享/保存图片</button>
+            <div class="aside-actions">
+              <button type="button" id="btn-copy-toutiao" class="primary block">复制头条文案</button>
+              <button type="button" id="btn-share-images" class="primary block">分享/保存图片</button>
               <button type="button" id="btn-copy-title" class="ghost">只复制标题</button>
               <button type="button" id="btn-copy-body" class="ghost">只复制正文</button>
-              <a id="btn-download-zip" class="button ghost" href="#">下载 ZIP（备用）</a>
+              <a class="button ghost" href="https://mp.toutiao.com/" target="_blank" rel="noopener">打开头条创作后台</a>
             </div>
-            <div id="publish-image-list" class="publish-image-list" aria-label="按序图片"></div>
-            <p class="muted tiny">提示：部分手机浏览器点「分享/保存图片」会弹出系统分享；若没有，可长按下方缩略图逐张存相册。</p>
-            <button type="button" id="btn-done" class="ghost block">标记已发布完成</button>
           </div>
-        </section>
-      </main>
-    </div>
+          <div id="plat-panel-douyin" class="plat-panel hidden">
+            <ol class="pub-steps" id="steps-douyin">
+              <li data-step="copy">① 复制抖音图文文案（含话题）</li>
+              <li data-step="images">② 按序保存图片到相册</li>
+              <li data-step="open">③ 打开抖音 → 发布 → 图文 → 选图粘贴</li>
+            </ol>
+            <div class="aside-actions">
+              <button type="button" id="btn-copy-douyin" class="primary block">复制抖音文案</button>
+              <button type="button" id="btn-share-images-dy" class="primary block">分享/保存图片</button>
+              <a class="button ghost" href="https://creator.douyin.com/" target="_blank" rel="noopener">打开抖音创作者中心</a>
+            </div>
+          </div>
+          <div class="aside-actions pub-common">
+            <a id="btn-download-zip" class="button ghost" href="#">下载 ZIP 备份</a>
+            <button type="button" id="btn-done" class="ghost block">两端都发完 · 标记完成</button>
+          </div>
+          <div id="publish-image-list" class="publish-image-list"></div>
+        </div>
+      </div>
+    </aside>
+  </div>
 
-    <nav id="thumbbar" class="thumbbar hidden" aria-label="主操作">
-      <div class="thumbbar-inner" id="thumbbar-inner"></div>
-    </nav>
-    <div class="home-ind" aria-hidden="true"></div>
+  <div id="drawer-mask" class="drawer-mask hidden" hidden></div>
+
+  <!-- Hidden action sources for approval cards (cloned into stream) -->
+  <div class="sr-only" aria-hidden="true">
+    <button type="button" id="btn-approve-story">通过并分镜出图</button>
+    <button type="button" id="btn-reject-story">打回重写</button>
+    <button type="button" id="btn-regen-story">仅重写故事</button>
+    <button type="button" id="btn-approve-cards">图文通过，做发布包</button>
+    <button type="button" id="btn-recompose-cards">补压旁白</button>
+    <button type="button" id="btn-regen-cards">整组分镜重来</button>
   </div>
 
   <dialog id="token-dialog">

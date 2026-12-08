@@ -3,10 +3,10 @@
   let currentId = null;
   let currentWork = null;
   let pollTimer = null;
+  let trackingStopped = false;
 
   const $ = (id) => document.getElementById(id);
 
-  /** 子路径部署：https://instockdetail.com/ai_work/weishu → 前缀 /ai_work/weishu；本地根路径为空 */
   function apiBase() {
     const hinted = (document.body && document.body.dataset.publicBase) || "";
     const path = location.pathname || "";
@@ -67,14 +67,12 @@
     $("token-dialog").showModal();
   }
 
-  function show(view) {
-    $("view-home").classList.toggle("hidden", view !== "home");
-    $("view-work").classList.toggle("hidden", view !== "work");
-    if (view === "home") {
-      setRunStrip("idle", "就绪", "写一句灵感，生成可发抖音/头条的图文组");
-      clearThumb();
-      updatePipe(null);
-    }
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
   }
 
   function statusLabel(s) {
@@ -95,146 +93,49 @@
   }
 
   function busyStatus(s) {
-    return s === "story_generating" || s === "cards_generating" || s === "draft";
+    return s === "story_generating" || s === "cards_generating" || s === "draft" || s === "story_approved";
   }
 
-  function setRunStrip(mode, title, sub) {
-    const strip = $("run-strip");
-    strip.className = `run-strip ${mode || "idle"}`;
+  function setRunBadge(mode, title, sub) {
+    const badge = $("run-badge");
+    badge.dataset.mode = mode || "idle";
     $("run-title").textContent = title;
     $("run-sub").textContent = sub || "";
+    const stop = $("btn-stop");
+    const canStop = !!currentId && busyStatus((currentWork && currentWork.status) || "") && !trackingStopped;
+    stop.disabled = !canStop;
   }
 
-  function updatePipe(status) {
-    const pipe = $("work-pipe");
-    if (!pipe) return;
-    const nodes = {
-      story: pipe.querySelector('[data-step="story"]'),
-      cards: pipe.querySelector('[data-step="cards"]'),
-      publish: pipe.querySelector('[data-step="publish"]'),
-    };
-    Object.values(nodes).forEach((el) => {
-      if (el) el.className = "";
-    });
-    if (!status) return;
-
-    const mark = (key, cls) => {
-      if (nodes[key]) nodes[key].className = cls;
-    };
-
-    if (["draft", "story_generating", "story_failed"].includes(status)) {
-      mark("story", status === "story_failed" ? "wait-you" : "on");
-    } else if (status === "story_ready") {
-      mark("story", "wait-you");
-    } else if (["story_approved", "cards_generating", "cards_failed"].includes(status)) {
-      mark("story", "done");
-      mark("cards", status === "cards_failed" ? "wait-you" : "on");
-    } else if (status === "cards_ready") {
-      mark("story", "done");
-      mark("cards", "wait-you");
-    } else if (["cards_approved", "publish_ready"].includes(status)) {
-      mark("story", "done");
-      mark("cards", "done");
-      mark("publish", "on");
-    } else if (status === "done") {
-      mark("story", "done");
-      mark("cards", "done");
-      mark("publish", "done");
+  function stopPoll() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
     }
   }
 
-  function clearThumb() {
-    const bar = $("thumbbar");
-    const inner = $("thumbbar-inner");
-    inner.innerHTML = "";
-    bar.classList.add("hidden");
-    document.body.classList.remove("has-thumb");
+  function startPoll() {
+    stopPoll();
+    trackingStopped = false;
+    pollTimer = setInterval(() => {
+      if (currentId && !trackingStopped) refreshWork(currentId, false);
+    }, 2500);
   }
 
-  function setThumb(buttons) {
-    const bar = $("thumbbar");
-    const inner = $("thumbbar-inner");
-    inner.innerHTML = "";
-    if (!buttons || !buttons.length) {
-      clearThumb();
-      return;
-    }
-    buttons.forEach((b) => {
-      const src = $(b.id);
-      if (!src || src.style.display === "none" || src.classList.contains("hidden")) return;
-      const clone = src.cloneNode(true);
-      clone.id = "";
-      clone.disabled = !!src.disabled;
-      clone.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        if (src.disabled) return;
-        src.click();
-      });
-      inner.appendChild(clone);
-    });
-    if (!inner.children.length) {
-      clearThumb();
-      return;
-    }
-    bar.classList.remove("hidden");
-    document.body.classList.add("has-thumb");
+  function closeDrawers() {
+    document.querySelector(".rail")?.classList.remove("open");
+    $("aside")?.classList.remove("open");
+    const mask = $("drawer-mask");
+    mask.classList.add("hidden");
+    mask.hidden = true;
   }
 
-  function syncThumbForStatus(status) {
-    if (status === "story_ready") {
-      setThumb([
-        { id: "btn-reject-story" },
-        { id: "btn-approve-story" },
-      ]);
-      return;
-    }
-    if (status === "cards_ready" || status === "cards_failed") {
-      setThumb([
-        { id: "btn-recompose-cards" },
-        { id: "btn-regen-cards" },
-        { id: "btn-approve-cards" },
-      ]);
-      return;
-    }
-    if (status === "publish_ready") {
-      setThumb([
-        { id: "btn-copy-toutiao" },
-        { id: "btn-share-images" },
-      ]);
-      return;
-    }
-    clearThumb();
-  }
-
-  function syncRunForWork(w) {
-    const s = w.status;
-    const progress = w.progress_message || "";
-    if (s === "story_generating" || s === "draft") {
-      setRunStrip("running", "正在写故事", progress || "大约十几秒");
-    } else if (s === "story_ready") {
-      setRunStrip("needs", "1 件事在等你", "审故事：通过后才会分镜出图");
-    } else if (s === "story_failed") {
-      setRunStrip("failed", "故事失败", w.error_message || "可打回或重写");
-    } else if (s === "cards_generating" || s === "story_approved") {
-      const cards = w.cards || [];
-      const ready = cards.filter((c) => c.image_url || c.status === "ready").length;
-      const total = cards.length || "…";
-      setRunStrip(
-        "running",
-        "正在分镜出图",
-        progress || `已就绪 ${ready}/${total}`
-      );
-    } else if (s === "cards_ready") {
-      setRunStrip("needs", "1 件事在等你", "审图文：通过后打包发布素材");
-    } else if (s === "cards_failed") {
-      setRunStrip("failed", "部分出图失败", progress || "可单卡重画或整组重来");
-    } else if (s === "publish_ready") {
-      setRunStrip("idle", "可发头条", "①复制文案 ②存图到相册 ③打开今日头条粘贴发布");
-    } else if (s === "done") {
-      setRunStrip("idle", "已完成", "这组已标记发布完成");
-    } else {
-      setRunStrip("idle", statusLabel(s), progress);
-    }
+  function openDrawer(which) {
+    closeDrawers();
+    if (which === "rail") document.querySelector(".rail")?.classList.add("open");
+    if (which === "aside") $("aside")?.classList.add("open");
+    const mask = $("drawer-mask");
+    mask.classList.remove("hidden");
+    mask.hidden = false;
   }
 
   async function loadList() {
@@ -247,9 +148,18 @@
       empty.classList.toggle("hidden", items.length > 0);
       items.forEach((w) => {
         const li = document.createElement("li");
+        li.dataset.id = String(w.id);
+        const needs = ["story_ready", "cards_ready"].includes(w.status);
+        const running = busyStatus(w.status);
+        if (needs) li.classList.add("needs");
+        if (running) li.classList.add("running");
+        if (currentId === w.id) li.classList.add("active");
         li.innerHTML = `<div class="t">${escapeHtml(w.title || w.inspiration.slice(0, 24) || "#" + w.id)}</div>
           <div class="s">${statusLabel(w.status)} · #${w.id}</div>`;
-        li.onclick = () => openWork(w.id);
+        li.onclick = () => {
+          closeDrawers();
+          openWork(w.id);
+        };
         ul.appendChild(li);
       });
     } catch (e) {
@@ -257,63 +167,141 @@
     }
   }
 
-  function escapeHtml(s) {
-    return String(s)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
-  function stopPoll() {
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
-  }
-
-  function startPoll() {
-    stopPoll();
-    pollTimer = setInterval(() => {
-      if (currentId) refreshWork(currentId, false);
-    }, 2500);
-  }
-
   async function openWork(id) {
     currentId = id;
-    show("work");
+    trackingStopped = false;
     await refreshWork(id, true);
     startPoll();
+    loadList();
   }
 
-  async function refreshWork(id, scrollCards) {
+  async function refreshWork(id, scrollStream) {
     try {
       const w = await api(`/api/works/${id}`);
       currentWork = w;
-      renderWork(w, scrollCards);
+      renderWorkbench(w, scrollStream);
     } catch (e) {
-      $("work-error").textContent = e.message;
-      $("work-error").classList.remove("hidden");
-      setRunStrip("failed", "加载失败", e.message);
+      setRunBadge("failed", "加载失败", e.message);
     }
   }
 
-  function renderWork(w, scrollCards) {
-    const pill = $("work-status");
-    pill.textContent = statusLabel(w.status);
-    pill.classList.toggle("needs", ["story_ready", "cards_ready"].includes(w.status));
-    $("work-progress").textContent = w.progress_message || "";
-    if (w.error_message) {
-      $("work-error").textContent = w.error_message;
-      $("work-error").classList.remove("hidden");
+  function syncRunForWork(w) {
+    if (trackingStopped) {
+      setRunBadge("stopped", "已停止跟踪", "服务端可能仍在生成；点作品可继续查看");
+      return;
+    }
+    const s = w.status;
+    const progress = w.progress_message || "";
+    if (s === "story_generating" || s === "draft") {
+      setRunBadge("running", "正在写故事", progress || "大约十几秒");
+    } else if (s === "story_ready") {
+      setRunBadge("needs", "1 件事在等你", "审故事：通过后才会分镜出图");
+    } else if (s === "story_failed") {
+      setRunBadge("failed", "故事失败", w.error_message || "可打回或重写");
+    } else if (s === "cards_generating" || s === "story_approved") {
+      const cards = w.cards || [];
+      const ready = cards.filter((c) => c.image_url || c.status === "ready").length;
+      const total = cards.length || "…";
+      setRunBadge("running", "正在分镜出图", progress || `已就绪 ${ready}/${total}`);
+    } else if (s === "cards_ready") {
+      setRunBadge("needs", "1 件事在等你", "审图文：通过后打包发布素材");
+    } else if (s === "cards_failed") {
+      setRunBadge("failed", "部分出图失败", progress || "可单卡重画或整组重来");
+    } else if (s === "publish_ready") {
+      setRunBadge("idle", "可发平台", "头条微头条 / 抖音图文：复制 → 存图 → App 粘贴");
+    } else if (s === "done") {
+      setRunBadge("idle", "已完成", "这组已标记发布完成");
     } else {
-      $("work-error").classList.add("hidden");
+      setRunBadge("idle", statusLabel(s), progress);
+    }
+  }
+
+  function stepEl({ kind, icon, label, meta, result, bodyHtml, open }) {
+    const wrap = document.createElement("article");
+    wrap.className = "step";
+    wrap.dataset.kind = kind || "auto";
+    wrap.innerHTML = `
+      <div class="step-rail-icon" aria-hidden="true">${icon || "·"}</div>
+      <div class="step-card">
+        <div class="step-head">
+          <div>
+            <div class="step-label">${escapeHtml(label)}</div>
+            ${result ? `<div class="step-result">${escapeHtml(result)}</div>` : ""}
+          </div>
+          <div class="step-meta">${escapeHtml(meta || "")}</div>
+        </div>
+        <div class="step-body ${open ? "" : "hidden"}"></div>
+      </div>`;
+    const body = wrap.querySelector(".step-body");
+    if (bodyHtml) {
+      body.innerHTML = bodyHtml;
+    } else {
+      body.remove();
+    }
+    const head = wrap.querySelector(".step-head");
+    if (body && body.parentNode) {
+      head.addEventListener("click", () => body.classList.toggle("hidden"));
+    }
+    return wrap;
+  }
+
+  function renderStream(w) {
+    const root = $("run-stream");
+    const empty = $("stream-empty");
+    root.innerHTML = "";
+    empty.classList.add("hidden");
+    root.classList.remove("hidden");
+
+    const s = w.status;
+    const cards = w.cards || [];
+    const ready = cards.filter((c) => c.image_url || c.status === "ready").length;
+
+    // 1 inspiration
+    root.appendChild(
+      stepEl({
+        kind: "auto",
+        icon: "1",
+        label: "收到灵感",
+        meta: `#${w.id}`,
+        result: (w.inspiration || "").slice(0, 80),
+        bodyHtml: `<pre>${escapeHtml(w.inspiration || "")}</pre>`,
+        open: false,
+      })
+    );
+
+    // 2 story gen
+    if (["story_generating", "draft"].includes(s)) {
+      root.appendChild(
+        stepEl({
+          kind: "auto",
+          icon: "…",
+          label: "正在写故事",
+          meta: "进行中",
+          result: w.progress_message || "LLM 生成标题与正文",
+        })
+      );
     }
 
-    updatePipe(w.status);
-    syncRunForWork(w);
+    if (s === "story_failed") {
+      root.appendChild(
+        stepEl({
+          kind: "failed",
+          icon: "!",
+          label: "故事生成失败",
+          meta: "失败",
+          result: w.error_message || "可重写",
+          bodyHtml: `<pre>${escapeHtml(w.error_message || "")}</pre>
+            <div class="approval">
+              <div class="actions">
+                <button type="button" class="primary" data-act="regen-story">仅重写故事</button>
+              </div>
+            </div>`,
+          open: true,
+        })
+      );
+    }
 
-    const showStory =
+    const storyVisible =
       w.story &&
       [
         "story_ready",
@@ -323,146 +311,250 @@
         "cards_failed",
         "publish_ready",
         "done",
-        "story_failed",
-      ].includes(w.status);
-    $("panel-story").classList.toggle("hidden", !showStory);
-    if (showStory) {
-      $("story-title").textContent = w.title || "（无标题）";
-      $("story-body").textContent = w.story || "";
-      const topics = $("story-topics");
-      topics.innerHTML = "";
-      (w.topics || []).forEach((t) => {
-        const span = document.createElement("span");
-        span.textContent = "#" + t;
-        topics.appendChild(span);
+      ].includes(s);
+
+    if (storyVisible) {
+      const needApprove = s === "story_ready";
+      const topics = (w.topics || []).map((t) => `<span>#${escapeHtml(t)}</span>`).join("");
+      const approval = needApprove
+        ? `<div class="approval">
+            <h4>待你确认</h4>
+            <p><strong>要做什么</strong>：通过后进入分镜出图（会消耗生图额度）。<br/>
+            <strong>影响</strong>：确认标题、正文与话题是否可发。<br/>
+            <strong>凭什么</strong>：下方完整故事正文。</p>
+            <div class="actions">
+              <button type="button" class="danger" data-act="reject-story">打回重写</button>
+              <button type="button" class="ghost" data-act="regen-story">仅重写故事</button>
+              <button type="button" class="primary" data-act="approve-story">通过并分镜出图</button>
+            </div>
+          </div>`
+        : "";
+      root.appendChild(
+        stepEl({
+          kind: needApprove ? "needs" : "auto",
+          icon: needApprove ? "?" : "✓",
+          label: needApprove ? "故事待审" : "故事已就绪",
+          meta: needApprove ? "等你" : statusLabel(s),
+          result: w.title || "（无标题）",
+          bodyHtml: `<div class="story-block"><h3>${escapeHtml(w.title || "")}</h3><pre>${escapeHtml(
+            w.story || ""
+          )}</pre><div class="topics">${topics}</div></div>${approval}`,
+          open: needApprove || ["story_approved", "cards_generating"].includes(s),
+        })
+      );
+    }
+
+    if (["cards_generating", "story_approved"].includes(s)) {
+      root.appendChild(
+        stepEl({
+          kind: "auto",
+          icon: "…",
+          label: "分镜出图中",
+          meta: `${ready}/${cards.length || "…"}`,
+          result: w.progress_message || "万相生图 + 本地压旁白",
+        })
+      );
+    }
+
+    if (
+      cards.length &&
+      ["cards_ready", "cards_failed", "publish_ready", "done", "cards_generating"].includes(s)
+    ) {
+      const needCards = s === "cards_ready" || s === "cards_failed";
+      const strip = cards
+        .map((c) => {
+          const rawSrc = c.raw_image_url ? `${url(c.raw_image_url)}?t=${Date.now()}` : "";
+          const composedSrc = c.image_url ? `${url(c.image_url)}?t=${Date.now()}` : "";
+          const imgSrc = composedSrc || rawSrc;
+          const isReady = !!(c.image_url || c.status === "ready");
+          const img = imgSrc
+            ? `<img src="${imgSrc}" alt="card ${c.index}" ${
+                composedSrc && rawSrc ? `data-fallback="${rawSrc}"` : ""
+              } />`
+            : `<div class="ph">${c.status === "failed" ? "失败" : "排队…"}</div>`;
+          const btns =
+            s === "cards_generating"
+              ? ""
+              : `<div class="row">
+                  <button type="button" class="ghost" data-act="prompt" data-index="${c.index}">提示词</button>
+                  <button type="button" class="ghost" data-act="regen-card" data-index="${c.index}">重画</button>
+                </div>`;
+          return `<article class="card-mini" data-ready="${isReady ? "1" : "0"}">
+            <div class="cap">${escapeHtml(c.caption || "")}</div>
+            ${img}${btns}
+          </article>`;
+        })
+        .join("");
+
+      const approval = needCards
+        ? `<div class="approval">
+            <h4>${s === "cards_failed" ? "部分失败 · 仍可处理" : "图文待审"}</h4>
+            <p><strong>要做什么</strong>：确认分镜后打包发布素材。<br/>
+            <strong>影响</strong>：通过后可复制文案并保存图片发头条。<br/>
+            <strong>凭什么</strong>：上方分镜条（成片优先）。</p>
+            <div class="actions">
+              <button type="button" class="ghost" data-act="recompose">补压旁白</button>
+              <button type="button" class="ghost" data-act="regen-cards">整组重来</button>
+              <button type="button" class="primary" data-act="approve-cards">图文通过，做发布包</button>
+            </div>
+          </div>`
+        : "";
+
+      const step = stepEl({
+        kind: needCards ? (s === "cards_failed" ? "failed" : "needs") : "auto",
+        icon: needCards ? (s === "cards_failed" ? "!" : "?") : "✓",
+        label: needCards ? (s === "cards_failed" ? "出图部分失败" : "图文待审") : "分镜已就绪",
+        meta: `${ready}/${cards.length} 张`,
+        result: w.progress_message || "",
+        bodyHtml: `<div class="cards-strip">${strip}</div>${approval}`,
+        open: true,
+      });
+      root.appendChild(step);
+      step.querySelectorAll("img[data-fallback]").forEach((img) => {
+        img.addEventListener("error", () => {
+          if (img.dataset.fallback) {
+            img.src = img.dataset.fallback;
+            delete img.dataset.fallback;
+          }
+        });
       });
     }
 
-    $("btn-approve-story").style.display = w.status === "story_ready" ? "" : "none";
-    $("btn-reject-story").style.display = w.status === "story_ready" ? "" : "none";
-    $("btn-regen-story").style.display =
-      w.status === "story_ready" || w.status === "story_failed" ? "" : "none";
-
-    const showCards =
-      (w.cards && w.cards.length > 0) || w.status === "cards_generating";
-    $("panel-cards").classList.toggle(
-      "hidden",
-      !(
-        showCards &&
-        [
-          "cards_generating",
-          "cards_ready",
-          "cards_failed",
-          "publish_ready",
-          "done",
-          "story_approved",
-        ].includes(w.status)
-      )
-    );
-    if (w.cards && w.cards.length) {
-      const ready = w.cards.filter((c) => c.image_url || c.status === "ready").length;
-      const total = w.cards.length;
-      if (w.status === "cards_generating") {
-        $("cards-count").textContent = `出图中 ${ready}/${total} · 约每张 10～20 秒`;
-      } else {
-        $("cards-count").textContent = `${ready}/${total} 张已就绪`;
-      }
-      renderCards(w.cards, scrollCards, w.status);
-    } else {
-      $("cards-scroller").innerHTML = `<div class="muted" style="padding:12px">${escapeHtml(
-        w.progress_message || "准备中…"
-      )}</div>`;
+    if (["publish_ready", "done"].includes(s)) {
+      root.appendChild(
+        stepEl({
+          kind: "auto",
+          icon: "↑",
+          label: s === "done" ? "已标记发布完成" : "发布素材已就绪",
+          meta: statusLabel(s),
+          result: "右侧可选头条 / 抖音，分别复制文案并存图",
+          bodyHtml: `<p class="muted">个人号无官方直发：头条发微头条、抖音发图文，均在 App/创作后台人工粘贴。不要用模拟点击代发。</p>
+            <div class="actions">
+              <button type="button" class="primary" data-act="focus-publish">打开右侧发布</button>
+            </div>`,
+          open: true,
+        })
+      );
     }
 
-    const showPub = ["publish_ready", "done"].includes(w.status);
-    $("panel-publish").classList.toggle("hidden", !showPub);
-    if (showPub) {
-      renderPublishImages(w.cards || []);
-      $("btn-download-zip").href = url(`/api/works/${w.id}/publish.zip`);
-      $("btn-download-zip").onclick = async (ev) => {
-        ev.preventDefault();
-        try {
-          const res = await api(`/api/works/${w.id}/publish.zip`);
-          const blob = await res.blob();
-          const obj = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = obj;
-          a.download = `weishu_${w.id}.zip`;
-          a.click();
-          URL.revokeObjectURL(obj);
-        } catch (e) {
-          alert(e.message);
-        }
-      };
+    bindStreamActions(root);
+    const scroller = $("stream-scroll");
+    if (scrollStream !== false) {
+      scroller.scrollTop = scroller.scrollHeight;
     }
-
-    syncThumbForStatus(w.status);
   }
 
-  function renderCards(cards, scrollCards, workStatus) {
-    const scroller = $("cards-scroller");
-    const prevLeft = scroller.scrollLeft;
-    const generating = workStatus === "cards_generating";
-    scroller.innerHTML = "";
-    cards.forEach((c) => {
-      const el = document.createElement("article");
-      el.className = "card-item";
-      // 审片：旁白在上方（HTML）；分享用成片 image_url。预览优先成片，其次 raw。
-      const rawSrc = c.raw_image_url ? `${url(c.raw_image_url)}?t=${Date.now()}` : "";
-      const composedSrc = c.image_url ? `${url(c.image_url)}?t=${Date.now()}` : "";
-      const imgSrc = composedSrc || rawSrc;
-      const isReady = !!(c.image_url || c.status === "ready");
-      let placeholder = "暂无图";
-      if (generating && !imgSrc) placeholder = "排队出图中…";
-      else if (c.status === "failed") placeholder = "出图失败，可点重画";
-      else if (!imgSrc) placeholder = `暂无图 · ${c.status || ""}`;
-      const regenDisabled = generating ? "disabled" : "";
-      const imgHtml = imgSrc
-        ? `<img src="${imgSrc}" alt="card ${c.index}" ${composedSrc && rawSrc ? `data-fallback="${rawSrc}"` : ""} />`
-        : `<div class="img-placeholder">${escapeHtml(placeholder)}</div>`;
-      el.innerHTML = `
-        <div class="cap cap-top">${escapeHtml(c.caption || "（暂无旁白）")}</div>
-        ${imgHtml}
-        <div class="row">
-          <span class="idx">#${c.index} · ${escapeHtml(isReady ? "ready" : c.raw_image_url ? "待压字" : c.status || "")}</span>
-          <button type="button" class="ghost prompt" data-index="${c.index}" ${regenDisabled}>提示词</button>
-          <button type="button" class="ghost regen" data-index="${c.index}" ${regenDisabled}>重画</button>
-        </div>`;
-      const imgEl = el.querySelector("img");
-      if (imgEl && imgEl.dataset.fallback) {
-        imgEl.addEventListener("error", () => {
-          if (imgEl.dataset.fallback) {
-            imgEl.src = imgEl.dataset.fallback;
-            delete imgEl.dataset.fallback;
+  function bindStreamActions(root) {
+    root.querySelectorAll("[data-act]").forEach((btn) => {
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const act = btn.getAttribute("data-act");
+        const index = Number(btn.getAttribute("data-index") || 0);
+        try {
+          if (act === "approve-story") {
+            await api(`/api/works/${currentId}/story/approve?with_images=true`, { method: "POST" });
+          } else if (act === "reject-story") {
+            const reason = prompt("打回原因（可空）") || "";
+            await api(`/api/works/${currentId}/story/reject`, {
+              method: "POST",
+              body: JSON.stringify({ reason }),
+            });
+          } else if (act === "regen-story") {
+            await api(`/api/works/${currentId}/story/regen`, { method: "POST" });
+          } else if (act === "approve-cards") {
+            await api(`/api/works/${currentId}/cards/approve`, { method: "POST" });
+          } else if (act === "recompose") {
+            await api(`/api/works/${currentId}/cards/recompose`, { method: "POST" });
+            alert("旁白已重新压到图片上");
+          } else if (act === "regen-cards") {
+            if (!confirm("整组重新分镜出图？")) return;
+            await api(`/api/works/${currentId}/cards/generate?with_images=true`, { method: "POST" });
+          } else if (act === "prompt") {
+            await openPromptDialog(index);
+            return;
+          } else if (act === "regen-card") {
+            await api(`/api/works/${currentId}/cards/${index}/regen`, { method: "POST" });
+          } else if (act === "focus-publish") {
+            openDrawer("aside");
+            return;
           }
-        });
-      }
-      el.querySelector(".prompt").onclick = async () => {
-        if (generating) {
-          alert("整组出图进行中，请稍候再查看提示词");
-          return;
-        }
-        try {
-          await openPromptDialog(c.index);
+          await refreshWork(currentId, true);
+          await loadList();
         } catch (e) {
           alert(e.message);
         }
-      };
-      el.querySelector(".regen").onclick = async () => {
-        if (generating) {
-          alert("整组出图进行中，请等全部完成后再单卡重画");
-          return;
-        }
-        try {
-          await api(`/api/works/${currentId}/cards/${c.index}/regen`, { method: "POST" });
-          await refreshWork(currentId, false);
-        } catch (e) {
-          alert(e.message);
-        }
-      };
-      scroller.appendChild(el);
+      });
     });
-    if (!scrollCards) scroller.scrollLeft = prevLeft;
+  }
+
+  function renderAside(w) {
+    $("aside-idle").classList.add("hidden");
+    $("aside-body").classList.remove("hidden");
+
+    const cards = w.cards || [];
+    const ready = cards.filter((c) => c.image_url || c.status === "ready").length;
+    $("receipt").innerHTML = `<strong>#${w.id}</strong> · ${escapeHtml(statusLabel(w.status))}<br/>
+      分镜 ${ready}/${cards.length || 0} 张成片就绪<br/>
+      ${escapeHtml(w.progress_message || "—")}`;
+
+    $("aside-title").textContent = w.title || "（无标题）";
+    $("aside-story").textContent = w.story || "";
+    const topics = $("aside-topics");
+    topics.innerHTML = "";
+    (w.topics || []).forEach((t) => {
+      const span = document.createElement("span");
+      span.textContent = "#" + t;
+      topics.appendChild(span);
+    });
+
+    const grid = $("aside-cards");
+    grid.innerHTML = "";
+    cards.forEach((c) => {
+      const src = c.image_url || c.raw_image_url;
+      const tile = document.createElement(src ? "a" : "div");
+      tile.className = "tile";
+      if (src) {
+        tile.href = url(src);
+        tile.target = "_blank";
+        tile.rel = "noopener";
+        tile.innerHTML = `<span class="no">${c.index}</span><img src="${url(src)}?t=${Date.now()}" alt="" />`;
+      } else {
+        tile.innerHTML = `<span class="no">${c.index}</span>`;
+        tile.style.minHeight = "80px";
+      }
+      grid.appendChild(tile);
+    });
+
+    const showPub = ["publish_ready", "done"].includes(w.status);
+    $("aside-publish").classList.toggle("hidden", !showPub);
+    if (showPub) {
+      document.querySelectorAll(".pub-steps li").forEach((li) => li.classList.remove("done"));
+      setPlatform("toutiao");
+      renderPublishImages(cards);
+      $("btn-download-zip").href = url(`/api/works/${w.id}/publish.zip`);
+    }
+  }
+
+  function clearWorkbench() {
+    currentId = null;
+    currentWork = null;
+    stopPoll();
+    $("run-stream").classList.add("hidden");
+    $("run-stream").innerHTML = "";
+    $("stream-empty").classList.remove("hidden");
+    $("aside-idle").classList.remove("hidden");
+    $("aside-body").classList.add("hidden");
+    setRunBadge("idle", "就绪", "写一句灵感，开始一组头条图文");
+    $("btn-stop").disabled = true;
+  }
+
+  function renderWorkbench(w, scrollStream) {
+    syncRunForWork(w);
+    renderStream(w);
+    renderAside(w);
+    if (scrollStream === false) {
+      /* keep scroll */
+    }
   }
 
   async function copyText(text) {
@@ -489,43 +581,133 @@
     $("prompt-dialog").showModal();
   }
 
-  $("btn-prompt-copy").onclick = () => copyText($("prompt-final").value || "");
-  $("btn-prompt-preview").onclick = async () => {
-    try {
-      const scene = $("prompt-scene").value.trim();
-      const packed = await api("/api/prompts/preview", {
-        method: "POST",
-        body: JSON.stringify({ scene, characters: (currentWork && currentWork.characters) || "" }),
-      });
-      $("prompt-final").value = packed.final_prompt || "";
-    } catch (e) {
-      alert(e.message);
-    }
-  };
-  $("btn-prompt-save-regen").onclick = async () => {
-    const index = Number($("prompt-card-index").value || 0);
-    if (!index) return;
-    try {
-      await api(`/api/works/${currentId}/cards/${index}/prompt`, {
-        method: "PUT",
-        body: JSON.stringify({
-          scene_prompt: $("prompt-scene").value,
-          final_prompt: $("prompt-final").value,
-        }),
-      });
-      $("prompt-dialog").close();
-      await api(`/api/works/${currentId}/cards/${index}/regen`, { method: "POST" });
-      await refreshWork(currentId, false);
-    } catch (e) {
-      alert(e.message);
-    }
-  };
+  function markPubStep(plat, step) {
+    const ol = $(plat === "douyin" ? "steps-douyin" : "steps-toutiao");
+    if (!ol) return;
+    const li = ol.querySelector(`[data-step="${step}"]`);
+    if (li) li.classList.add("done");
+  }
 
-  function tickClock() {
-    const el = $("status-time");
-    if (!el) return;
-    const d = new Date();
-    el.textContent = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+  function setPlatform(plat) {
+    document.querySelectorAll(".plat-tab").forEach((tab) => {
+      const on = tab.dataset.plat === plat;
+      tab.classList.toggle("active", on);
+      tab.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    $("plat-panel-toutiao").classList.toggle("hidden", plat !== "toutiao");
+    $("plat-panel-douyin").classList.toggle("hidden", plat !== "douyin");
+  }
+
+  function topicLine(w, joiner) {
+    return (w.topics || [])
+      .map((t) => {
+        const s = String(t).trim();
+        if (!s) return "";
+        return s.startsWith("#") ? s : `#${s}`;
+      })
+      .filter(Boolean)
+      .join(joiner);
+  }
+
+  /** 头条微头条：标题 + 正文 + 话题 */
+  function toutiaoCopyText(w) {
+    const title = (w.title || "").trim();
+    const story = (w.story || "").trim();
+    const topics = topicLine(w, " ");
+    return [title, story, topics].filter(Boolean).join("\n\n");
+  }
+
+  /** 抖音图文：标题作首行钩子，正文，话题空格分隔（抖音习惯） */
+  function douyinCopyText(w) {
+    const title = (w.title || "").trim();
+    const story = (w.story || "").trim();
+    const topics = topicLine(w, " ");
+    const head = title ? `${title}` : "";
+    const body = [head, story].filter(Boolean).join("\n\n");
+    return [body, topics].filter(Boolean).join("\n\n");
+  }
+
+  async function shareImagesFlow(hintPlat) {
+    if (!currentWork) return;
+    try {
+      let cards = currentWork.cards || [];
+      let withComposed = cards.filter((c) => c.image_url).length;
+      if (!withComposed && cards.some((c) => c.raw_image_url)) {
+        await api(`/api/works/${currentId}/cards/recompose`, { method: "POST" });
+        await refreshWork(currentId, false);
+        cards = currentWork.cards || [];
+        withComposed = cards.filter((c) => c.image_url).length;
+      }
+      const files = await fetchCardImageFiles(cards);
+      if (!files.length) {
+        alert(
+          withComposed
+            ? "成片下载失败，请刷新后重试"
+            : "还没有可分享的成片。请先出图完成，再点「补压旁白」或保存图片。"
+        );
+        return;
+      }
+      const shareText =
+        hintPlat === "douyin"
+          ? "按序号保存到相册后，打开抖音发图文上传"
+          : "按序号保存到相册后，打开今日头条发微头条上传";
+      if (navigator.canShare && navigator.canShare({ files })) {
+        await navigator.share({
+          files,
+          title: currentWork.title || "微述图集",
+          text: shareText,
+        });
+        markPubStep(hintPlat === "douyin" ? "douyin" : "toutiao", "images");
+        return;
+      }
+      for (const f of files) {
+        const obj = URL.createObjectURL(f);
+        const a = document.createElement("a");
+        a.href = obj;
+        a.download = f.name;
+        a.click();
+        URL.revokeObjectURL(obj);
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      markPubStep(hintPlat === "douyin" ? "douyin" : "toutiao", "images");
+      alert("已按顺序触发图片下载。若被拦截，请在下方缩略图逐张保存。");
+    } catch (e) {
+      alert(e.message || String(e));
+    }
+  }
+
+  function renderPublishImages(cards) {
+    const box = $("publish-image-list");
+    if (!box) return;
+    box.innerHTML = "";
+    cards
+      .filter((c) => c.image_url)
+      .sort((a, b) => Number(a.index) - Number(b.index))
+      .forEach((c) => {
+        const a = document.createElement("a");
+        a.href = url(c.image_url);
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.title = `保存 第${c.index}张`;
+        a.innerHTML = `<span class="no">${c.index}</span><img src="${url(c.image_url)}?t=${Date.now()}" alt="card ${c.index}" />`;
+        box.appendChild(a);
+      });
+  }
+
+  async function fetchCardImageFiles(cards) {
+    const sorted = (cards || [])
+      .filter((c) => c.image_url)
+      .sort((a, b) => Number(a.index) - Number(b.index));
+    const files = [];
+    for (const c of sorted) {
+      const res = await fetch(url(c.image_url), { headers: { Authorization: `Bearer ${token()}` } });
+      if (!res.ok) throw new Error(`第 ${c.index} 张下载失败`);
+      const blob = await res.blob();
+      const type = blob.type || "image/jpeg";
+      const ext = type.includes("png") ? "png" : "jpg";
+      files.push(new File([blob], `${String(c.index).padStart(2, "0")}.${ext}`, { type }));
+    }
+    return files;
   }
 
   // events
@@ -561,163 +743,75 @@
     }
   };
 
-  $("btn-back").onclick = () => {
+  $("btn-stop").onclick = () => {
+    trackingStopped = true;
     stopPoll();
-    currentId = null;
-    show("home");
-    loadList();
+    setRunBadge("stopped", "已停止跟踪", "服务端任务仍可能继续；再点左侧作品可恢复查看");
+    $("btn-stop").disabled = true;
   };
 
-  $("btn-approve-story").onclick = async () => {
-    try {
-      await api(`/api/works/${currentId}/story/approve?with_images=true`, { method: "POST" });
-      await refreshWork(currentId, true);
-    } catch (e) {
-      alert(e.message);
-    }
-  };
+  $("btn-rail-toggle").onclick = () => openDrawer("rail");
+  $("btn-aside-toggle").onclick = () => openDrawer("aside");
+  $("btn-aside-close").onclick = closeDrawers;
+  $("drawer-mask").onclick = closeDrawers;
 
-  $("btn-reject-story").onclick = async () => {
-    const reason = prompt("打回原因（可空）") || "";
+  $("btn-prompt-copy").onclick = () => copyText($("prompt-final").value || "");
+  $("btn-prompt-preview").onclick = async () => {
     try {
-      await api(`/api/works/${currentId}/story/reject`, {
+      const scene = $("prompt-scene").value.trim();
+      const packed = await api("/api/prompts/preview", {
         method: "POST",
-        body: JSON.stringify({ reason }),
+        body: JSON.stringify({ scene, characters: (currentWork && currentWork.characters) || "" }),
       });
-      await refreshWork(currentId, false);
+      $("prompt-final").value = packed.final_prompt || "";
     } catch (e) {
       alert(e.message);
     }
   };
-
-  $("btn-regen-story").onclick = async () => {
+  $("btn-prompt-save-regen").onclick = async () => {
+    const index = Number($("prompt-card-index").value || 0);
+    if (!index) return;
     try {
-      await api(`/api/works/${currentId}/story/regen`, { method: "POST" });
-      await refreshWork(currentId, false);
-    } catch (e) {
-      alert(e.message);
-    }
-  };
-
-  $("btn-approve-cards").onclick = async () => {
-    try {
-      await api(`/api/works/${currentId}/cards/approve`, { method: "POST" });
-      await refreshWork(currentId, false);
-    } catch (e) {
-      alert(e.message);
-    }
-  };
-
-  $("btn-recompose-cards").onclick = async () => {
-    try {
-      await api(`/api/works/${currentId}/cards/recompose`, { method: "POST" });
-      await refreshWork(currentId, false);
-      alert("旁白已重新压到图片上");
-    } catch (e) {
-      alert(e.message);
-    }
-  };
-
-  $("btn-regen-cards").onclick = async () => {
-    if (!confirm("整组重新分镜出图？")) return;
-    try {
-      await api(`/api/works/${currentId}/cards/generate?with_images=true`, { method: "POST" });
-      await refreshWork(currentId, true);
-    } catch (e) {
-      alert(e.message);
-    }
-  };
-
-  function toutiaoCopyText(w) {
-    const title = (w.title || "").trim();
-    const story = (w.story || "").trim();
-    const topics = (w.topics || []).map((t) => (String(t).startsWith("#") ? t : `#${t}`)).join(" ");
-    return [title, story, topics].filter(Boolean).join("\n\n");
-  }
-
-  function renderPublishImages(cards) {
-    const box = $("publish-image-list");
-    if (!box) return;
-    box.innerHTML = "";
-    cards
-      .filter((c) => c.image_url)
-      .sort((a, b) => Number(a.index) - Number(b.index))
-      .forEach((c) => {
-        const a = document.createElement("a");
-        a.href = url(c.image_url);
-        a.target = "_blank";
-        a.rel = "noopener";
-        a.title = `长按保存 第${c.index}张`;
-        a.innerHTML = `<span class="no">${c.index}</span><img src="${url(c.image_url)}?t=${Date.now()}" alt="card ${c.index}" />`;
-        box.appendChild(a);
+      await api(`/api/works/${currentId}/cards/${index}/prompt`, {
+        method: "PUT",
+        body: JSON.stringify({
+          scene_prompt: $("prompt-scene").value,
+          final_prompt: $("prompt-final").value,
+        }),
       });
-  }
-
-  async function fetchCardImageFiles(cards) {
-    const sorted = (cards || [])
-      .filter((c) => c.image_url)
-      .sort((a, b) => Number(a.index) - Number(b.index));
-    const files = [];
-    for (const c of sorted) {
-      const res = await fetch(url(c.image_url), { headers: { Authorization: `Bearer ${token()}` } });
-      if (!res.ok) throw new Error(`第 ${c.index} 张下载失败`);
-      const blob = await res.blob();
-      const type = blob.type || "image/jpeg";
-      const ext = type.includes("png") ? "png" : "jpg";
-      files.push(new File([blob], `${String(c.index).padStart(2, "0")}.${ext}`, { type }));
+      $("prompt-dialog").close();
+      await api(`/api/works/${currentId}/cards/${index}/regen`, { method: "POST" });
+      await refreshWork(currentId, false);
+    } catch (e) {
+      alert(e.message);
     }
-    return files;
-  }
+  };
+
+  document.querySelectorAll(".plat-tab").forEach((tab) => {
+    tab.onclick = () => setPlatform(tab.dataset.plat);
+  });
 
   $("btn-copy-toutiao").onclick = async () => {
     if (!currentWork) return;
     await copyText(toutiaoCopyText(currentWork));
+    markPubStep("toutiao", "copy");
   };
 
-  $("btn-share-images").onclick = async () => {
+  $("btn-copy-douyin").onclick = async () => {
     if (!currentWork) return;
-    try {
-      let cards = currentWork.cards || [];
-      let withComposed = cards.filter((c) => c.image_url).length;
-      // 只有底图、还没压成片时：先自动补压旁白再分享
-      if (!withComposed && cards.some((c) => c.raw_image_url)) {
-        await api(`/api/works/${currentId}/cards/recompose`, { method: "POST" });
-        await refreshWork(currentId, false);
-        cards = currentWork.cards || [];
-        withComposed = cards.filter((c) => c.image_url).length;
-      }
-      const files = await fetchCardImageFiles(cards);
-      if (!files.length) {
-        alert(
-          withComposed
-            ? "成片下载失败，请下拉刷新后重试"
-            : "还没有可分享的成片。请先出图完成，再点「补压旁白」或「分享/保存图片」。"
-        );
-        return;
-      }
-      if (navigator.canShare && navigator.canShare({ files })) {
-        await navigator.share({
-          files,
-          title: currentWork.title || "微述图集",
-          text: "按序号保存到相册后，打开今日头条发微头条上传",
-        });
-        return;
-      }
-      // 不支持系统分享文件时：逐张触发下载，便于存相册
-      for (const f of files) {
-        const obj = URL.createObjectURL(f);
-        const a = document.createElement("a");
-        a.href = obj;
-        a.download = f.name;
-        a.click();
-        URL.revokeObjectURL(obj);
-        await new Promise((r) => setTimeout(r, 250));
-      }
-      alert("已按顺序触发图片下载。若浏览器拦了，请长按下方缩略图逐张保存到相册。");
-    } catch (e) {
-      alert(e.message || String(e));
-    }
+    await copyText(douyinCopyText(currentWork));
+    markPubStep("douyin", "copy");
   };
+
+  $("btn-share-images").onclick = () => shareImagesFlow("toutiao");
+  $("btn-share-images-dy").onclick = () => shareImagesFlow("douyin");
+
+  document.querySelectorAll('a[href*="mp.toutiao.com"]').forEach((a) => {
+    a.addEventListener("click", () => markPubStep("toutiao", "open"));
+  });
+  document.querySelectorAll('a[href*="creator.douyin.com"]').forEach((a) => {
+    a.addEventListener("click", () => markPubStep("douyin", "open"));
+  });
 
   $("btn-copy-title").onclick = () => {
     if (currentWork) copyText(currentWork.title || "");
@@ -728,6 +822,24 @@
     const body = [currentWork.story, topics].filter(Boolean).join("\n\n");
     copyText(body);
   };
+
+  $("btn-download-zip").onclick = async (ev) => {
+    ev.preventDefault();
+    if (!currentId) return;
+    try {
+      const res = await api(`/api/works/${currentId}/publish.zip`);
+      const blob = await res.blob();
+      const obj = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = obj;
+      a.download = `weishu_${currentId}.zip`;
+      a.click();
+      URL.revokeObjectURL(obj);
+    } catch (e) {
+      alert(e.message);
+    }
+  };
+
   $("btn-done").onclick = async () => {
     try {
       await api(`/api/works/${currentId}/done`, { method: "POST" });
@@ -738,9 +850,15 @@
     }
   };
 
-  tickClock();
-  setInterval(tickClock, 30000);
+  // wire hidden buttons for any leftover refs (no-op safety)
+  ["btn-approve-story", "btn-reject-story", "btn-regen-story", "btn-approve-cards", "btn-recompose-cards", "btn-regen-cards"].forEach(
+    (id) => {
+      const el = $(id);
+      if (el) el.onclick = () => {};
+    }
+  );
+
   if (!token()) openTokenDialog();
-  show("home");
+  clearWorkbench();
   loadList();
 })();

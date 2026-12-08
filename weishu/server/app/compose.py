@@ -9,6 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 logger = logging.getLogger("weishu.compose")
 
 _FONTS_DIR = Path(__file__).resolve().parent / "fonts"
+_LEADING_PUNCTUATION = set("，。、；：！？,.;:!?）》」』】])}…—")
 
 
 def _font_renders_cjk(font: ImageFont.ImageFont) -> bool:
@@ -20,16 +21,21 @@ def _font_renders_cjk(font: ImageFont.ImageFont) -> bool:
 
 
 def _load_handwriting_font(size: int) -> ImageFont.FreeTypeFont:
-    """优先项目内黑体，保证中文压字；找不到可用字体直接报错，避免画出横线残影。"""
+    """优先项目内手写体；找不到可用字体直接报错，避免画出横线残影。"""
     candidates = [
+        str(_FONTS_DIR / "LXGWWenKai-Regular.ttf"),
+        str(_FONTS_DIR / "LXGWWenKai-Medium.ttf"),
+        str(_FONTS_DIR / "MaShanZheng-Regular.ttf"),
+        str(_FONTS_DIR / "ZhiMangXing-Regular.ttf"),
+        str(_FONTS_DIR / "LongCang-Regular.ttf"),
+        str(_FONTS_DIR / "simkai.ttf"),
         str(_FONTS_DIR / "simhei.ttf"),
-        str(_FONTS_DIR / "msyh.ttc"),
         str(_FONTS_DIR / "NotoSansSC-Regular.otf"),
         str(_FONTS_DIR / "NotoSansCJKsc-Regular.otf"),
-        "C:/Windows/Fonts/msyh.ttc",
-        "C:/Windows/Fonts/simhei.ttf",
-        "C:/Windows/Fonts/STKAITI.TTF",
         "C:/Windows/Fonts/simkai.ttf",
+        "C:/Windows/Fonts/STKAITI.TTF",
+        "C:/Windows/Fonts/simhei.ttf",
+        "C:/Windows/Fonts/msyh.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
@@ -48,8 +54,74 @@ def _load_handwriting_font(size: int) -> ImageFont.FreeTypeFont:
         except OSError as exc:
             logger.warning("font load failed %s: %s", path, exc)
     raise RuntimeError(
-        f"未找到可用中文字体，无法压旁白。请将 simhei.ttf 放到 {_FONTS_DIR}"
+        f"未找到可用中文字体，无法压旁白。请将 LXGWWenKai-Regular.ttf 放到 {_FONTS_DIR}"
     )
+
+
+def _wrap_caption(text: str, max_chars_per_line: int) -> list[str]:
+    lines: list[str] = []
+    for para in text.split("\n"):
+        para = para.strip()
+        if not para:
+            continue
+        lines.extend(
+            textwrap.wrap(
+                para,
+                width=max_chars_per_line,
+                break_long_words=True,
+                break_on_hyphens=False,
+            )
+            or [para]
+        )
+
+    fixed: list[str] = []
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            continue
+        if fixed and line[0] in _LEADING_PUNCTUATION:
+            fixed[-1] += line[0]
+            line = line[1:].lstrip()
+            if not line:
+                continue
+        fixed.append(line)
+    return fixed
+
+
+def _layout_caption(
+    lines: list[str],
+    *,
+    canvas_w: int,
+    draw: ImageDraw.ImageDraw,
+) -> tuple[ImageFont.FreeTypeFont, int, int, int]:
+    """返回字体、字号、行距、文字区高度。"""
+    count = len(lines)
+    if count <= 2:
+        font_size = 64
+    elif count == 3:
+        font_size = 58
+    elif count == 4:
+        font_size = 52
+    elif count <= 6:
+        font_size = 46
+    else:
+        font_size = 40
+
+    side_pad = int(canvas_w * 0.085)
+    max_text_w = canvas_w - side_pad * 2
+    font = _load_handwriting_font(font_size)
+    while font_size > 34:
+        widest = max(draw.textbbox((0, 0), line, font=font)[2] for line in lines)
+        if widest <= max_text_w:
+            break
+        font_size -= 2
+        font = _load_handwriting_font(font_size)
+
+    line_gap = int(font_size * 0.28)
+    block_h = (font_size + line_gap) * count - line_gap
+    pad_y = max(28, int(font_size * 0.5))
+    text_area_h = min(max(block_h + pad_y * 2, 220), 360)
+    return font, font_size, line_gap, text_area_h
 
 
 def compose_caption(
@@ -57,19 +129,15 @@ def compose_caption(
     dest: Path,
     caption: str,
     *,
-    max_chars_per_line: int = 14,
+    max_chars_per_line: int = 13,
 ) -> Path:
     """上字下图：上方旁白，下方插画。禁止在文字区留下横线残影。"""
     img = Image.open(src).convert("RGB")
     iw, ih = img.size
 
-    canvas_w = max(iw, 1080)
-    canvas_h = max(int(canvas_w * 1.25), 1350)
-    text_ratio = 0.28
-    text_area_h = int(canvas_h * text_ratio)
-    img_area_h = canvas_h - text_area_h
-
-    bg = (252, 250, 245)
+    canvas_w = 1080
+    canvas_h = 1350
+    bg = (255, 255, 255)
     canvas = Image.new("RGB", (canvas_w, canvas_h), bg)
     draw = ImageDraw.Draw(canvas)
 
@@ -78,37 +146,26 @@ def compose_caption(
     if text in {"-", "--", "---", "—", "——", "…", "...", "……"}:
         text = ""
 
-    lines: list[str] = []
-    for para in text.split("\n"):
-        para = para.strip()
-        if not para:
-            continue
-        lines.extend(textwrap.wrap(para, width=max_chars_per_line) or [para])
-
+    lines = _wrap_caption(text, max_chars_per_line)
+    text_area_h = 0
     if lines:
-        n = len(lines)
-        if n <= 2:
-            font_size = max(44, canvas_w // 17)
-        elif n <= 4:
-            font_size = max(38, canvas_w // 19)
-        else:
-            font_size = max(32, canvas_w // 22)
-        font = _load_handwriting_font(font_size)
-        line_gap = int(font_size * 0.38)
-        line_h = font_size + line_gap
+        font, _font_size, line_gap, text_area_h = _layout_caption(
+            lines,
+            canvas_w=canvas_w,
+            draw=draw,
+        )
+        line_h = font.size + line_gap
         block_h = line_h * len(lines) - line_gap
-        y = max(36, (text_area_h - block_h) // 2)
-        ink = (28, 24, 20)
-        side_pad = int(canvas_w * 0.08)
+        y = max(24, (text_area_h - block_h) // 2)
+        ink = (18, 18, 18)
+        side_pad = int(canvas_w * 0.085)
 
         for line in lines:
-            bbox = draw.textbbox((0, 0), line, font=font)
-            tw = bbox[2] - bbox[0]
-            x = max(side_pad, (canvas_w - tw) // 2)
-            draw.text((x, y), line, font=font, fill=ink)
+            draw.text((side_pad, y), line, font=font, fill=ink)
             y += line_h
 
     # 插画完整放入下半区
+    img_area_h = canvas_h - text_area_h
     scale = min(canvas_w / iw, img_area_h / ih)
     nw, nh = max(1, int(iw * scale)), max(1, int(ih * scale))
     resized = img.resize((nw, nh), Image.Resampling.LANCZOS)
