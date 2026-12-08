@@ -8,11 +8,9 @@
   const $ = (id) => document.getElementById(id);
 
   function apiBase() {
-    // 对齐 xuexi/ops：页面在 /ai_work/weishu/ops/ 时，API 走 /ai_work/weishu
+    // 页面在 /ai_work/weishu/ 时，API 同前缀
     if (location.protocol === "file:") return "http://127.0.0.1:7104";
     const path = location.pathname || "";
-    const opsAt = path.lastIndexOf("/ops");
-    if (opsAt > 0) return path.slice(0, opsAt).replace(/\/$/, "");
     const m = path.match(/^(.*?\/ai_work\/weishu)(?:\/|$)/);
     if (m) return m[1].replace(/\/$/, "");
     return "";

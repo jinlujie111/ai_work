@@ -6,7 +6,6 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import WORKS_DIR, get_settings
@@ -66,11 +65,7 @@ def health():
 
 
 if WEB_DIR.is_dir():
-    # 与学习者 /ai_work/xuexi/ops/ 同构：工作台挂在 /ops
-    @app.get("/")
-    def root_to_ops():
-        return RedirectResponse(url="/ops/", status_code=307)
-
-    app.mount("/ops", StaticFiles(directory=str(WEB_DIR), html=True), name="ops-web")
-    # 兼容旧链接 /static/*
+    # 工作台直接挂在站点根，对外即 https://instockdetail.com/ai_work/weishu/
+    # 不要 /ops 路径；/ 必须最后 mount，以免吃掉 /api、/health
     app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="web_static")
+    app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
