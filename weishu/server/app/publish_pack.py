@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
+import threading
 import zipfile
 from pathlib import Path
 
 from .config import WORKS_DIR
 from .models import Work
+
+logger = logging.getLogger("weishu.publish")
 
 PUBLISH_README = """# 微述发文步骤（半自动）
 
@@ -38,6 +43,18 @@ PUBLISH_README = """# 微述发文步骤（半自动）
 - 同一组素材建议抖音与头条错开时段，文案可微调一句避免完全重复判定。
 """
 
+_locks_guard = threading.Lock()
+_work_locks: dict[int, threading.Lock] = {}
+
+
+def _lock_for(work_id: int) -> threading.Lock:
+    with _locks_guard:
+        lock = _work_locks.get(work_id)
+        if lock is None:
+            lock = threading.Lock()
+            _work_locks[work_id] = lock
+        return lock
+
 
 def work_dir(work_id: int) -> Path:
     path = WORKS_DIR / str(work_id)
@@ -52,11 +69,16 @@ def cards_dir(work_id: int) -> Path:
 
 
 def build_publish_zip(work: Work) -> Path:
+    """按 work_id 加锁；ZIP 先写临时文件再替换，避免读到半成品。失败卡不打入包内。"""
+    with _lock_for(work.id):
+        return _build_publish_zip_locked(work)
+
+
+def _build_publish_zip_locked(work: Work) -> Path:
     root = work_dir(work.id)
     publish = root / "publish"
     publish.mkdir(parents=True, exist_ok=True)
 
-    # 清理旧 jpg
     for old in publish.glob("*.jpg"):
         old.unlink(missing_ok=True)
 
@@ -71,6 +93,8 @@ def build_publish_zip(work: Work) -> Path:
         idx = int(card.get("index") or 0)
         if str(card.get("status") or "") == "failed":
             failed_indices.append(idx)
+            # 失败卡不打进 ZIP，避免旧图冒充成片
+            continue
         src_name = card.get("composed_path") or card.get("image_path")
         if not src_name:
             missing_indices.append(idx)
@@ -79,7 +103,6 @@ def build_publish_zip(work: Work) -> Path:
         if not src.is_absolute():
             src = root / src_name
         if not src.exists():
-            # 兼容相对 cards/xx
             alt = cards_dir(work.id) / Path(src_name).name
             if alt.exists():
                 src = alt
@@ -87,7 +110,6 @@ def build_publish_zip(work: Work) -> Path:
                 missing_indices.append(idx)
                 continue
         dest = publish / f"{idx:02d}.jpg"
-        # 统一转存为 jpg 文件名；若已是 jpg 直接复制字节
         dest.write_bytes(src.read_bytes())
         copied += 1
         included_indices.append(idx)
@@ -97,7 +119,7 @@ def build_publish_zip(work: Work) -> Path:
     if missing_indices or failed_indices or copied < expected:
         warning = (
             f"发布包仅含 {copied}/{expected} 张。"
-            f"缺失序号={missing_indices or []}；失败序号={failed_indices or []}。"
+            f"缺失序号={missing_indices or []}；失败序号={failed_indices or []}（未打包）。"
             "请单卡重画或补压旁白后再打包。"
         )
 
@@ -124,9 +146,16 @@ def build_publish_zip(work: Work) -> Path:
     (publish / "README_发文步骤.md").write_text(PUBLISH_README, encoding="utf-8")
 
     zip_path = root / "publish.zip"
-    if zip_path.exists():
-        zip_path.unlink()
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for f in sorted(publish.iterdir()):
-            zf.write(f, arcname=f.name)
+    tmp_path = root / f"publish.zip.tmp.{os.getpid()}.{threading.get_ident()}"
+    try:
+        with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for f in sorted(publish.iterdir()):
+                zf.write(f, arcname=f.name)
+        os.replace(tmp_path, zip_path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                logger.warning("failed to remove temp zip %s", tmp_path)
     return zip_path

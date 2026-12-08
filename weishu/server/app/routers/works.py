@@ -11,7 +11,8 @@ from ..models import Work, utcnow
 from .. import prompts as prompt_sys
 from ..image_gen import compose_card_prompt
 from ..schemas import CreateWorkBody, RejectBody, UpdateCardPromptBody, WorkListOut, WorkOut
-from ..job_control import request_cancel
+from ..cards_util import count_failed, count_ready
+from ..job_control import claim_work_status, clear_cancel, maybe_recover_stale, request_cancel
 from ..service import (
     prepare_publish,
     recompose_captions,
@@ -32,6 +33,7 @@ def _get_work(db: Session, work_id: int) -> Work:
 
 @router.get("", response_model=WorkListOut)
 def list_works(db: Session = Depends(get_db), limit: int = 30) -> WorkListOut:
+    maybe_recover_stale(db)
     rows = db.scalars(select(Work).order_by(Work.id.desc()).limit(min(limit, 100))).all()
     return WorkListOut(items=[WorkOut.from_orm_work(w) for w in rows])
 
@@ -43,19 +45,21 @@ async def create_work(
     db: Session = Depends(get_db),
 ) -> WorkOut:
     work = Work(
-        status="draft",
+        status="story_generating",
         inspiration=body.inspiration.strip(),
-        progress_message="已提交，准备生成故事…",
+        progress_message="已提交，正在生成故事…",
     )
     db.add(work)
     db.commit()
     db.refresh(work)
+    clear_cancel(work.id)
     bg.add_task(run_generate_story, work.id)
     return WorkOut.from_orm_work(work)
 
 
 @router.get("/{work_id}", response_model=WorkOut)
 def get_work(work_id: int, db: Session = Depends(get_db)) -> WorkOut:
+    maybe_recover_stale(db)
     return WorkOut.from_orm_work(_get_work(db, work_id))
 
 
@@ -68,11 +72,16 @@ async def regen_story(
     work = _get_work(db, work_id)
     if work.status in {"story_generating", "cards_generating"}:
         raise HTTPException(400, "正在生成中，请稍候")
-    work.status = "draft"
-    work.progress_message = "重新生成故事…"
-    work.error_message = ""
-    work.updated_at = utcnow()
-    db.commit()
+    from_status = work.status
+    if not claim_work_status(
+        db,
+        work.id,
+        from_status=from_status,
+        to_status="story_generating",
+        progress="重新生成故事…",
+    ):
+        raise HTTPException(409, "状态已变化，请刷新后重试")
+    clear_cancel(work.id)
     bg.add_task(run_generate_story, work.id)
     db.refresh(work)
     return WorkOut.from_orm_work(work)
@@ -105,11 +114,16 @@ async def approve_story(
             409,
             "已有分镜/出图结果。再次通过将整组重分镜并覆盖旧图；请确认后带 force=1 重试",
         )
-    work.status = "story_approved"
-    work.progress_message = "故事已通过，开始分镜…"
-    work.error_message = ""
-    work.updated_at = utcnow()
-    db.commit()
+    from_status = work.status
+    if not claim_work_status(
+        db,
+        work.id,
+        from_status=from_status,
+        to_status="cards_generating",
+        progress="故事已通过，正在分镜…",
+    ):
+        raise HTTPException(409, "状态已变化，请刷新后重试")
+    clear_cancel(work.id)
     bg.add_task(run_generate_cards, work.id, with_images=with_images)
     db.refresh(work)
     return WorkOut.from_orm_work(work)
@@ -138,14 +152,20 @@ async def reject_story(
 ) -> WorkOut:
     work = _get_work(db, work_id)
     if work.status in {"story_generating", "cards_generating"}:
-        raise HTTPException(400, "正在生成中，请先停止或稍候再打回")
+        raise HTTPException(400, "正在生成中，请先取消或稍候再打回")
     if work.status not in {"story_ready", "story_failed", "cards_ready", "cards_failed", "publish_ready"}:
         raise HTTPException(400, f"当前状态不可打回: {work.status}")
-    work.status = "draft"
-    work.progress_message = "已打回，重新生成…"
-    work.error_message = body.reason or ""
-    work.updated_at = utcnow()
-    db.commit()
+    from_status = work.status
+    if not claim_work_status(
+        db,
+        work.id,
+        from_status=from_status,
+        to_status="story_generating",
+        progress="已打回，重新生成…",
+        error=body.reason or "",
+    ):
+        raise HTTPException(409, "状态已变化，请刷新后重试")
+    clear_cancel(work.id)
     bg.add_task(run_generate_story, work.id)
     db.refresh(work)
     return WorkOut.from_orm_work(work)
@@ -163,10 +183,16 @@ async def generate_cards(
         raise HTTPException(400, "正在生成中")
     if not work.story.strip():
         raise HTTPException(400, "请先有故事")
-    work.status = "story_approved"
-    work.progress_message = "重新分镜出图…"
-    work.error_message = ""
-    db.commit()
+    from_status = work.status
+    if not claim_work_status(
+        db,
+        work.id,
+        from_status=from_status,
+        to_status="cards_generating",
+        progress="重新分镜出图…",
+    ):
+        raise HTTPException(409, "状态已变化，请刷新后重试")
+    clear_cancel(work.id)
     bg.add_task(run_generate_cards, work.id, with_images=with_images)
     db.refresh(work)
     return WorkOut.from_orm_work(work)
@@ -253,13 +279,18 @@ async def regen_card(
     cards = work.get_cards()
     if not any(int(c.get("index") or 0) == index for c in cards):
         raise HTTPException(404, "卡片不存在")
-    # 先占位 generating，防止连点排两个任务
-    work.status = "cards_generating"
-    work.progress_message = f"排队重画第 {index} 张…"
-    work.error_message = ""
-    work.updated_at = utcnow()
-    db.commit()
-    bg.add_task(run_regen_card, work.id, index)
+    # 记下原状态并以条件更新占位，防止连点排两个任务；抢占成功后再清取消标记
+    resume_status = work.status
+    if not claim_work_status(
+        db,
+        work.id,
+        from_status=resume_status,
+        to_status="cards_generating",
+        progress=f"排队重画第 {index} 张…",
+    ):
+        raise HTTPException(409, "状态已变化或已在生成，请刷新后重试")
+    clear_cancel(work.id)
+    bg.add_task(run_regen_card, work.id, index, resume_status)
     db.refresh(work)
     return WorkOut.from_orm_work(work)
 
@@ -289,19 +320,15 @@ def approve_cards(
     cards = work.get_cards()
     if not cards:
         raise HTTPException(400, "没有卡片")
-    ready = sum(
-        1
-        for c in cards
-        if isinstance(c, dict) and (c.get("image_url") or c.get("status") == "ready")
-    )
-    failed = sum(1 for c in cards if isinstance(c, dict) and c.get("status") == "failed")
+    ready = count_ready(cards)
+    failed = count_failed(cards)
     if (failed or ready < len(cards)) and not force:
         raise HTTPException(
             409,
             f"尚有未完成/失败卡片（就绪 {ready}/{len(cards)}，失败 {failed}）。"
             "确认只用现有成片打包请带 force=1",
         )
-    prepare_publish(db, work)
+    prepare_publish(db, work, promote=True)
     db.refresh(work)
     return WorkOut.from_orm_work(work)
 
@@ -334,17 +361,16 @@ def download_publish_zip(
         )
     if work.status in {"cards_ready", "cards_failed"} and not force:
         cards = work.get_cards()
-        ready = sum(
-            1
-            for c in cards
-            if isinstance(c, dict) and (c.get("image_url") or c.get("status") == "ready")
-        )
-        if ready < len(cards):
+        ready = count_ready(cards)
+        failed = count_failed(cards)
+        if ready < len(cards) or failed:
+
             raise HTTPException(
                 409,
                 f"成片不完整（{ready}/{len(cards)}）。确认仍要打包请加 force=1，或先在工作台点「图文通过」",
             )
-    zip_path = prepare_publish(db, work)
+    # 仅重建 ZIP，不回退 done / publish_ready
+    zip_path = prepare_publish(db, work, promote=False)
     if not zip_path.exists():
         raise HTTPException(500, "发布包生成失败")
     return FileResponse(

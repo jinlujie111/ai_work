@@ -6,6 +6,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from .media_sign import signed_card_url
 from .publish_pack import cards_dir
 
 
@@ -62,16 +63,19 @@ class WorkOut(BaseModel):
             idx = int(c.get("index", i + 1))
             composed = cdir / f"{idx:02d}.jpg"
             raw = cdir / f"{idx:02d}_raw.png"
-            # 以磁盘为准：DB 丢了 image_url 但成片还在时也能分享
-            image_url = c.get("image_url") or None
-            if composed.exists():
-                image_url = f"/media/works/{work.id}/cards/{idx:02d}.jpg"
-            raw_image_url = (
-                f"/media/works/{work.id}/cards/{idx:02d}_raw.png" if raw.exists() else None
-            )
             status = str(c.get("status") or "pending")
-            if image_url and status in {"pending", "text_ready", "failed"}:
-                status = "ready"
+            # 磁盘可补 URL，但绝不能把 failed 抬成 ready（避免重画失败仍显示成功）
+            image_url = None
+            if composed.exists():
+                image_url = signed_card_url(work.id, f"{idx:02d}.jpg")
+                if status in {"pending", "text_ready"}:
+                    status = "ready"
+            elif c.get("image_url"):
+                # DB 有相对路径时也签发（文件可能刚写入、exists 竞态）
+                image_url = signed_card_url(work.id, f"{idx:02d}.jpg")
+            raw_image_url = (
+                signed_card_url(work.id, f"{idx:02d}_raw.png") if raw.exists() else None
+            )
             cards.append(
                 CardOut(
                     index=idx,

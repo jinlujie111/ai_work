@@ -20,6 +20,11 @@ def _font_renders_cjk(font: ImageFont.ImageFont) -> bool:
     return dark > 80
 
 
+def load_cjk_font(size: int) -> ImageFont.FreeTypeFont:
+    """对外：加载可用中文字体（项目内优先）。"""
+    return _load_handwriting_font(size)
+
+
 def _load_handwriting_font(size: int) -> ImageFont.FreeTypeFont:
     """优先项目内手写体；找不到可用字体直接报错，避免画出横线残影。"""
     candidates = [
@@ -196,7 +201,12 @@ def recompose_work_cards(work_id: int, cards: list[dict], work_root: Path) -> li
         compose_caption(raw, composed, caption)
         card["composed_path"] = f"cards/{idx:02d}.jpg"
         card["image_url"] = f"/media/works/{work_id}/cards/{idx:02d}.jpg"
-        card["status"] = "ready"
+        # 补压旁白不得把失败卡「复活」成 ready
+        if str(card.get("status") or "") == "failed":
+            card["status"] = "failed"
+        else:
+            card["status"] = "ready"
+            card.pop("error", None)
         done += 1
         out.append(card)
     if done == 0:

@@ -3,7 +3,13 @@
   let currentId = null;
   let currentWork = null;
   let pollTimer = null;
-  let trackingStopped = false;
+  let pollGen = 0;
+  let cancelling = false;
+  let pubUi = {
+    workId: null,
+    plat: "toutiao",
+    steps: { toutiao: new Set(), douyin: new Set() },
+  };
 
   const $ = (id) => document.getElementById(id);
 
@@ -129,7 +135,16 @@
   }
 
   function busyStatus(s) {
-    return s === "story_generating" || s === "cards_generating" || s === "draft" || s === "story_approved";
+    return s === "story_generating" || s === "cards_generating";
+  }
+
+  /** 与后端 cards_util 对齐：只有 status===ready 算就绪 */
+  function cardReady(c) {
+    return !!(c && c.status === "ready");
+  }
+
+  function cardFailed(c) {
+    return !!(c && c.status === "failed");
   }
 
   function setRunBadge(mode, title, sub) {
@@ -138,23 +153,52 @@
     $("run-title").textContent = title;
     $("run-sub").textContent = sub || "";
     const stop = $("btn-stop");
-    const canStop = !!currentId && busyStatus((currentWork && currentWork.status) || "") && !trackingStopped;
+    const canStop =
+      !!currentId &&
+      !cancelling &&
+      busyStatus((currentWork && currentWork.status) || "");
     stop.disabled = !canStop;
   }
 
+  function mediaVersion(w) {
+    return String((w && (w.updated_at || w.id)) || "");
+  }
+
+  function imgUrl(path, w) {
+    if (!path) return "";
+    const base = url(path);
+    const v = mediaVersion(w);
+    return `${base}${base.includes("?") ? "&" : "?"}v=${encodeURIComponent(v)}`;
+  }
+
+  function isNarrowLayout() {
+    return window.matchMedia("(max-width: 1180px)").matches;
+  }
+
   function stopPoll() {
+    pollGen += 1;
     if (pollTimer) {
-      clearInterval(pollTimer);
+      clearTimeout(pollTimer);
       pollTimer = null;
     }
   }
 
   function startPoll() {
     stopPoll();
-    trackingStopped = false;
-    pollTimer = setInterval(() => {
-      if (currentId && !trackingStopped) refreshWork(currentId, false);
-    }, 2500);
+    const gen = pollGen;
+    const schedule = (ms) => {
+      pollTimer = setTimeout(async () => {
+        if (gen !== pollGen || !currentId) return;
+        try {
+          await refreshWork(currentId, false);
+        } finally {
+          if (gen !== pollGen || !currentId) return;
+          const busy = busyStatus((currentWork && currentWork.status) || "");
+          schedule(busy ? 2500 : 8000);
+        }
+      }, ms);
+    };
+    schedule(2500);
   }
 
   function closeDrawers() {
@@ -166,6 +210,13 @@
   }
 
   function openDrawer(which) {
+    // 宽屏 aside 已在网格里：只滚动到发布区，不要盖遮罩
+    if (which === "aside" && !isNarrowLayout()) {
+      closeDrawers();
+      const target = $("aside-publish") || $("aside");
+      target?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
     closeDrawers();
     if (which === "rail") document.querySelector(".rail")?.classList.add("open");
     if (which === "aside") $("aside")?.classList.add("open");
@@ -205,7 +256,6 @@
 
   async function openWork(id) {
     currentId = id;
-    trackingStopped = false;
     await refreshWork(id, true);
     startPoll();
     loadList();
@@ -222,21 +272,19 @@
   }
 
   function syncRunForWork(w) {
-    if (trackingStopped) {
-      setRunBadge("stopped", "已停止跟踪", "服务端可能仍在生成；点作品可继续查看");
-      return;
-    }
     const s = w.status;
     const progress = w.progress_message || "";
-    if (s === "story_generating" || s === "draft") {
+    if (s === "story_generating") {
       setRunBadge("running", "正在写故事", progress || "大约十几秒");
+    } else if (s === "draft") {
+      setRunBadge("idle", "草稿", progress || "可重新生成故事");
     } else if (s === "story_ready") {
       setRunBadge("needs", "1 件事在等你", "审故事：通过后才会分镜出图");
     } else if (s === "story_failed") {
       setRunBadge("failed", "故事失败", w.error_message || "可打回或重写");
     } else if (s === "cards_generating" || s === "story_approved") {
       const cards = w.cards || [];
-      const ready = cards.filter((c) => c.image_url || c.status === "ready").length;
+      const ready = cards.filter(cardReady).length;
       const total = cards.length || "…";
       setRunBadge("running", "正在分镜出图", progress || `已就绪 ${ready}/${total}`);
     } else if (s === "cards_ready") {
@@ -290,7 +338,7 @@
 
     const s = w.status;
     const cards = w.cards || [];
-    const ready = cards.filter((c) => c.image_url || c.status === "ready").length;
+    const ready = cards.filter(cardReady).length;
 
     // 1 inspiration
     root.appendChild(
@@ -399,10 +447,10 @@
       const needCards = s === "cards_ready" || s === "cards_failed";
       const strip = cards
         .map((c) => {
-          const rawSrc = c.raw_image_url ? `${url(c.raw_image_url)}?t=${Date.now()}` : "";
-          const composedSrc = c.image_url ? `${url(c.image_url)}?t=${Date.now()}` : "";
+          const rawSrc = c.raw_image_url ? imgUrl(c.raw_image_url, w) : "";
+          const composedSrc = c.image_url ? imgUrl(c.image_url, w) : "";
           const imgSrc = composedSrc || rawSrc;
-          const isReady = !!(c.image_url || c.status === "ready");
+          const isReady = cardReady(c);
           const img = imgSrc
             ? `<img src="${imgSrc}" alt="card ${c.index}" ${
                 composedSrc && rawSrc ? `data-fallback="${rawSrc}"` : ""
@@ -486,6 +534,15 @@
         ev.stopPropagation();
         const act = btn.getAttribute("data-act");
         const index = Number(btn.getAttribute("data-index") || 0);
+        const mutating = ![
+          "focus-publish",
+          "prompt",
+        ].includes(act);
+        if (mutating) {
+          if (btn.dataset.busy === "1") return;
+          btn.dataset.busy = "1";
+          btn.disabled = true;
+        }
         try {
           if (act === "approve-story") {
             const hasCards = (currentWork && currentWork.cards && currentWork.cards.length) || 0;
@@ -515,7 +572,7 @@
             await api(`/api/works/${currentId}/story/regen`, { method: "POST" });
           } else if (act === "approve-cards") {
             const cards = (currentWork && currentWork.cards) || [];
-            const ready = cards.filter((c) => c.image_url || c.status === "ready").length;
+            const ready = cards.filter(cardReady).length;
             const failed = cards.filter((c) => c.status === "failed").length;
             let force = "";
             if (failed || ready < cards.length) {
@@ -553,6 +610,11 @@
           await loadList();
         } catch (e) {
           alert(e.message);
+        } finally {
+          if (mutating) {
+            btn.dataset.busy = "0";
+            btn.disabled = false;
+          }
         }
       });
     });
@@ -563,7 +625,7 @@
     $("aside-body").classList.remove("hidden");
 
     const cards = w.cards || [];
-    const ready = cards.filter((c) => c.image_url || c.status === "ready").length;
+    const ready = cards.filter(cardReady).length;
     $("receipt").innerHTML = `<strong>#${w.id}</strong> · ${escapeHtml(statusLabel(w.status))}<br/>
       分镜 ${ready}/${cards.length || 0} 张成片就绪<br/>
       ${escapeHtml(w.progress_message || "—")}`;
@@ -588,7 +650,7 @@
         tile.href = url(src);
         tile.target = "_blank";
         tile.rel = "noopener";
-        tile.innerHTML = `<span class="no">${c.index}</span><img src="${url(src)}?t=${Date.now()}" alt="" />`;
+        tile.innerHTML = `<span class="no">${c.index}</span><img src="${imgUrl(src, w)}" alt="" />`;
       } else {
         tile.innerHTML = `<span class="no">${c.index}</span>`;
         tile.style.minHeight = "80px";
@@ -599,8 +661,25 @@
     const showPub = ["publish_ready", "done"].includes(w.status);
     $("aside-publish").classList.toggle("hidden", !showPub);
     if (showPub) {
-      document.querySelectorAll(".pub-steps li").forEach((li) => li.classList.remove("done"));
-      setPlatform("toutiao");
+      const workChanged = pubUi.workId !== w.id;
+      if (workChanged) {
+        pubUi = {
+          workId: w.id,
+          plat: "toutiao",
+          steps: { toutiao: new Set(), douyin: new Set() },
+        };
+        document.querySelectorAll(".pub-steps li").forEach((li) => li.classList.remove("done"));
+        setPlatform("toutiao");
+      } else {
+        setPlatform(pubUi.plat || "toutiao");
+        ["toutiao", "douyin"].forEach((plat) => {
+          (pubUi.steps[plat] || []).forEach((step) => {
+            const ol = $(plat === "douyin" ? "steps-douyin" : "steps-toutiao");
+            const li = ol && ol.querySelector(`[data-step="${step}"]`);
+            if (li) li.classList.add("done");
+          });
+        });
+      }
       renderPublishImages(cards);
       $("btn-download-zip").href = url(`/api/works/${w.id}/publish.zip`);
     }
@@ -609,6 +688,11 @@
   function clearWorkbench() {
     currentId = null;
     currentWork = null;
+    pubUi = {
+      workId: null,
+      plat: "toutiao",
+      steps: { toutiao: new Set(), douyin: new Set() },
+    };
     stopPoll();
     $("run-stream").classList.add("hidden");
     $("run-stream").innerHTML = "";
@@ -657,9 +741,12 @@
     if (!ol) return;
     const li = ol.querySelector(`[data-step="${step}"]`);
     if (li) li.classList.add("done");
+    if (!pubUi.steps[plat]) pubUi.steps[plat] = new Set();
+    pubUi.steps[plat].add(step);
   }
 
   function setPlatform(plat) {
+    pubUi.plat = plat;
     document.querySelectorAll(".plat-tab").forEach((tab) => {
       const on = tab.dataset.plat === plat;
       tab.classList.toggle("active", on);
@@ -702,8 +789,15 @@
     plat: "toutiao",
     items: [],
     index: 0,
-    objectUrls: [],
+    partial: false,
   };
+
+  function markAlbumImagesStepIfComplete() {
+    if (albumSheet.partial) return;
+    const totalReady = ((currentWork && currentWork.cards) || []).filter(cardReady).length;
+    if (!totalReady || (albumSheet.items || []).length < totalReady) return;
+    markPubStep(albumSheet.plat === "douyin" ? "douyin" : "toutiao", "images");
+  }
 
   function isMobileLike() {
     return (
@@ -717,14 +811,6 @@
     if (!sheet) return;
     sheet.classList.add("hidden");
     sheet.hidden = true;
-    (albumSheet.objectUrls || []).forEach((u) => {
-      try {
-        URL.revokeObjectURL(u);
-      } catch (_) {
-        /* ignore */
-      }
-    });
-    albumSheet.objectUrls = [];
     albumSheet.items = [];
   }
 
@@ -737,6 +823,7 @@
     const next = $("album-sheet-next");
     if (!items.length || !img) return;
     const cur = items[i];
+    // 使用同源 HTTP 地址，小米长按「保存图片」才稳定；blob: 经常无入口
     img.src = cur.src;
     img.alt = `第 ${cur.index} 张，长按保存到相册`;
     if (badge) badge.textContent = `${i + 1}/${items.length} · 第${cur.index}张`;
@@ -748,25 +835,33 @@
     const tip = $("album-sheet-tip");
     if (tip) {
       tip.textContent =
-        "小米：长按大图 →「保存图片」或「添加到相册」。存完点「下一张」，按 01→末张顺序保存。";
+        "小米：长按大图 →「保存图片」或「添加到相册」。存完点「下一张」，按 01→末张顺序保存。系统分享可选。";
     }
   }
 
-  async function openAlbumSheet(files, hintPlat) {
+  /** cards: 带 image_url；files 可选；partial=true 表示单张预览，不勾整组存图步骤 */
+  async function openAlbumSheet(cards, files, hintPlat, opts) {
     closeAlbumSheet();
-    const items = [];
-    const objectUrls = [];
-    for (const f of files) {
-      const src = URL.createObjectURL(f);
-      objectUrls.push(src);
+    const fileMap = new Map();
+    (files || []).forEach((f) => {
       const m = String(f.name || "").match(/^(\d+)/);
-      items.push({
-        src,
-        file: f,
-        index: m ? Number(m[1]) : items.length + 1,
-      });
-    }
-    albumSheet = { plat: hintPlat || "toutiao", items, index: 0, objectUrls };
+      if (m) fileMap.set(Number(m[1]), f);
+    });
+    const items = (cards || [])
+      .filter((c) => cardReady(c) && c.image_url)
+      .sort((a, b) => Number(a.index) - Number(b.index))
+      .map((c) => ({
+        src: url(c.image_url),
+        file: fileMap.get(Number(c.index)) || null,
+        index: Number(c.index),
+      }));
+    if (!items.length) throw new Error("没有可保存的成片");
+    albumSheet = {
+      plat: hintPlat || "toutiao",
+      items,
+      index: 0,
+      partial: !!(opts && opts.partial),
+    };
     const sheet = $("album-sheet");
     sheet.hidden = false;
     sheet.classList.remove("hidden");
@@ -795,15 +890,15 @@
     if (!currentWork) return;
     try {
       let cards = currentWork.cards || [];
-      let withComposed = cards.filter((c) => c.image_url).length;
-      if (!withComposed && cards.some((c) => c.raw_image_url)) {
+      let withComposed = cards.filter(cardReady).length;
+      if (!withComposed && cards.some((c) => c.raw_image_url && !cardFailed(c))) {
         await api(`/api/works/${currentId}/cards/recompose`, { method: "POST" });
         await refreshWork(currentId, false);
         cards = currentWork.cards || [];
-        withComposed = cards.filter((c) => c.image_url).length;
+        withComposed = cards.filter(cardReady).length;
       }
-      const files = await fetchCardImageFiles(cards);
-      if (!files.length) {
+      const readyCards = (cards || []).filter((c) => cardReady(c) && c.image_url);
+      if (!readyCards.length) {
         alert(
           withComposed
             ? "成片下载失败，请刷新后重试"
@@ -812,33 +907,34 @@
         return;
       }
 
+      // 手机（含小米）：先开长按底板（HTTP 图）；后台再预取 File 供「系统分享」
+      if (isMobileLike()) {
+        await openAlbumSheet(readyCards, [], hintPlat);
+        fetchCardImageFiles(readyCards)
+          .then((files) => {
+            const map = new Map();
+            (files || []).forEach((f) => {
+              const m = String(f.name || "").match(/^(\d+)/);
+              if (m) map.set(Number(m[1]), f);
+            });
+            (albumSheet.items || []).forEach((it) => {
+              if (!it.file && map.has(it.index)) it.file = map.get(it.index);
+            });
+          })
+          .catch((e) => console.warn("prefetch files for share button failed", e));
+        return;
+      }
+
+      const files = await fetchCardImageFiles(readyCards);
+      if (!files.length) {
+        alert("成片下载失败，请刷新后重试");
+        return;
+      }
+
       const shareText =
         hintPlat === "douyin"
           ? "按序号保存到相册后，打开抖音发图文上传"
           : "按序号保存到相册后，打开今日头条发微头条上传";
-
-      // 手机（含小米）：优先整组系统分享；失败则逐张长按存相册
-      if (isMobileLike()) {
-        try {
-          if (navigator.canShare && navigator.canShare({ files })) {
-            await navigator.share({
-              files,
-              title: currentWork.title || "微述图集",
-              text: shareText,
-            });
-            markPubStep(hintPlat === "douyin" ? "douyin" : "toutiao", "images");
-            return;
-          }
-        } catch (e) {
-          if (!(e && e.name === "AbortError")) {
-            console.warn("share files failed, fallback album sheet", e);
-          } else {
-            return;
-          }
-        }
-        await openAlbumSheet(files, hintPlat);
-        return;
-      }
 
       // 桌面：尝试分享，否则触发下载
       try {
@@ -859,12 +955,14 @@
         const a = document.createElement("a");
         a.href = obj;
         a.download = f.name;
+        document.body.appendChild(a);
         a.click();
-        URL.revokeObjectURL(obj);
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(obj), 1500);
         await new Promise((r) => setTimeout(r, 250));
       }
       markPubStep(hintPlat === "douyin" ? "douyin" : "toutiao", "images");
-      alert("已按顺序下载。小米手机请用「存到手机相册」长按保存到图库。");
+      alert("已按顺序下载。手机请用「存到手机相册」长按保存到图库。");
     } catch (e) {
       alert(e.message || String(e));
     }
@@ -875,21 +973,25 @@
     if (!box) return;
     box.innerHTML = "";
     cards
-      .filter((c) => c.image_url)
+      .filter((c) => cardReady(c) && c.image_url)
       .sort((a, b) => Number(a.index) - Number(b.index))
       .forEach((c) => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "album-thumb";
-        btn.title = `第${c.index}张 · 点开后长按保存到相册`;
+        btn.title = `第${c.index}张 · 点开后长按大图保存到相册`;
         btn.innerHTML = `<span class="no">${c.index}</span><img src="${url(
           c.image_url
-        )}?t=${Date.now()}" alt="card ${c.index}" /><span class="album-thumb__hint">长按保存</span>`;
+        )}" alt="card ${c.index}" /><span class="album-thumb__hint">点开保存</span>`;
         btn.onclick = async () => {
           try {
-            const files = await fetchCardImageFiles([c]);
-            if (!files.length) throw new Error("图片加载失败");
-            await openAlbumSheet(files, "toutiao");
+            // 单张预览不勾整组「存图」；传入 partial 标记
+            await openAlbumSheet([c], [], pubUi.plat || "toutiao", { partial: true });
+            fetchCardImageFiles([c])
+              .then((files) => {
+                if (files[0] && albumSheet.items[0]) albumSheet.items[0].file = files[0];
+              })
+              .catch(() => {});
           } catch (e) {
             alert(e.message || String(e));
           }
@@ -900,7 +1002,7 @@
 
   async function fetchCardImageFiles(cards) {
     const sorted = (cards || [])
-      .filter((c) => c.image_url)
+      .filter((c) => cardReady(c) && c.image_url)
       .sort((a, b) => Number(a.index) - Number(b.index));
     const files = [];
     for (const c of sorted) {
@@ -916,7 +1018,12 @@
 
   // events
   $("btn-token").onclick = openTokenDialog;
-  $("btn-logout").onclick = () => {
+  $("btn-logout").onclick = async () => {
+    try {
+      if (token()) await api("/api/auth/logout", { method: "POST" });
+    } catch (_) {
+      /* ignore */
+    }
     localStorage.removeItem(TOKEN_KEY);
     stopPoll();
     currentId = null;
@@ -984,26 +1091,29 @@
   };
 
   $("btn-stop").onclick = async () => {
-    trackingStopped = true;
-    stopPoll();
-    setRunBadge("stopped", "正在请求取消…", "将通知服务端在下一检查点停止；已发出的 API 仍可能计费");
+    if (!currentId || cancelling) return;
+    cancelling = true;
     $("btn-stop").disabled = true;
-    if (!currentId) return;
+    setRunBadge(
+      "running",
+      "正在取消…",
+      "已通知服务端；将在下一检查点停止。已发出的上游请求可能仍计费"
+    );
     try {
       await api(`/api/works/${currentId}/cancel`, { method: "POST" });
-      setRunBadge(
-        "stopped",
-        "已请求取消",
-        "服务端将尽快停下；已在途的生图/LLM 请求可能仍计费。点左侧作品可继续查看"
-      );
+      // 继续轮询直到落到失败/就绪，避免「取消后看不到结果」
+      startPoll();
       await refreshWork(currentId, false);
       await loadList();
     } catch (e) {
       setRunBadge(
-        "stopped",
-        "已停止前端跟踪",
+        "failed",
+        "取消失败",
         (e && e.message) || "取消接口失败；服务端任务可能仍在跑"
       );
+    } finally {
+      cancelling = false;
+      if (currentWork) syncRunForWork(currentWork);
     }
   };
 
@@ -1068,7 +1178,7 @@
   }
   if ($("album-sheet-done")) {
     $("album-sheet-done").onclick = () => {
-      markPubStep(albumSheet.plat === "douyin" ? "douyin" : "toutiao", "images");
+      markAlbumImagesStepIfComplete();
       closeAlbumSheet();
     };
   }
@@ -1083,7 +1193,7 @@
   if ($("album-sheet-next")) {
     $("album-sheet-next").onclick = () => {
       if (albumSheet.index >= albumSheet.items.length - 1) {
-        markPubStep(albumSheet.plat === "douyin" ? "douyin" : "toutiao", "images");
+        markAlbumImagesStepIfComplete();
         closeAlbumSheet();
         return;
       }
@@ -1096,7 +1206,17 @@
       const cur = albumSheet.items[albumSheet.index];
       if (!cur) return;
       try {
-        const ok = await shareOneFile(cur.file);
+        let file = cur.file;
+        if (!file && cur.src) {
+          const res = await fetch(cur.src, { headers: { Authorization: `Bearer ${token()}` } });
+          if (!res.ok) throw new Error("图片加载失败");
+          const blob = await res.blob();
+          const type = blob.type || "image/jpeg";
+          const ext = type.includes("png") ? "png" : "jpg";
+          file = new File([blob], `${String(cur.index).padStart(2, "0")}.${ext}`, { type });
+          cur.file = file;
+        }
+        const ok = await shareOneFile(file);
         if (!ok) {
           alert("当前浏览器不支持系统分享，请直接长按上方大图保存到相册。");
         }

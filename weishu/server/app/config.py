@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     # Ops 登录账号（对齐 xuexi/ops：用户名 + 密码）
     weishu_username: str = ""
     weishu_password: str = ""
+    # 登录下发的会话 Token 有效期（小时）；静态 WEISHU_TOKEN 仍可作脚本备用
+    weishu_session_hours: float = 168.0
+    # 成片签名 URL 有效期（小时）；短于会话，降低链接泄露窗口
+    weishu_media_sign_hours: float = 24.0
 
     # deepseek / qwen / minimax —— 故事与分镜用；出图仍走 IMAGE_PROVIDER=wanx
     llm_provider: str = "minimax"
@@ -214,8 +218,17 @@ class Settings(BaseSettings):
     def validate_startup(self) -> None:
         WORKS_DIR.mkdir(parents=True, exist_ok=True)
         DATA_DIR.mkdir(parents=True, exist_ok=True)
-        if self.app_env == "prod" and self.weishu_token in {"", "change-me-weishu-token"}:
-            raise RuntimeError("prod 环境必须设置强 WEISHU_TOKEN")
+        weak_tokens = {"", "change-me-weishu-token", "jinjinjin218"}
+        weak_passwords = {"", "change-me-password", "jinlujie", "123456", "password"}
+        if self.app_env == "prod":
+            token = (self.weishu_token or "").strip()
+            pwd = (self.weishu_password or "").strip()
+            if token in weak_tokens or len(token) < 24:
+                raise RuntimeError("prod 环境必须设置足够长的随机 WEISHU_TOKEN（≥24）")
+            if pwd in weak_passwords or len(pwd) < 12:
+                raise RuntimeError("prod 环境必须设置强 WEISHU_PASSWORD（≥12，勿用常见弱口令）")
+            if (self.cors_origins or "").strip() == "*":
+                raise RuntimeError("prod 环境请将 CORS_ORIGINS 设为具体域名，勿用 *")
 
 
 @lru_cache

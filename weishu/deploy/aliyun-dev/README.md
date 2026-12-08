@@ -79,6 +79,8 @@ sudo systemctl restart weishu-api
 curl -s http://127.0.0.1:7104/health
 ```
 
+生产请用 **systemd 显式重启**，不要依赖 `uvicorn --reload`（热重载可能仍跑旧代码）。轮换 `WEISHU_TOKEN` 后旧登录会话会立即失效，需重新登录。
+
 ## 3. 启动
 
 ```bash

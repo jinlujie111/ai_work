@@ -31,10 +31,20 @@ if ($hasRsync) {
     "$($local)\server" "$($local)\web" "$($local)\deploy" "$($local)\README.md" `
     "${SshHost}:$RemoteRoot/"
 } else {
-  Write-Host "rsync 不可用，使用 scp 传 server/web/fonts"
+  Write-Host "rsync 不可用，使用 scp 传 server/web/deploy/scripts/README（尽量对齐 rsync 范围）"
+  ssh $SshHost "mkdir -p $RemoteRoot/server $RemoteRoot/web $RemoteRoot/deploy $RemoteRoot/scripts"
   scp -r "$($local)\server\app" "${SshHost}:$RemoteRoot/server/"
+  if (Test-Path "$($local)\server\requirements.txt") {
+    scp "$($local)\server\requirements.txt" "${SshHost}:$RemoteRoot/server/"
+  }
   scp -r "$($local)\web\*" "${SshHost}:$RemoteRoot/web/"
-  scp -r "$($local)\server\app\fonts" "${SshHost}:$RemoteRoot/server/app/"
+  scp -r "$($local)\deploy\*" "${SshHost}:$RemoteRoot/deploy/"
+  if (Test-Path "$($local)\scripts") {
+    scp -r "$($local)\scripts\*" "${SshHost}:$RemoteRoot/scripts/"
+  }
+  if (Test-Path "$($local)\README.md") {
+    scp "$($local)\README.md" "${SshHost}:$RemoteRoot/"
+  }
 }
 
 Write-Host "==> restart service"

@@ -6,6 +6,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from . import image_gen
+from .cards_util import card_is_ready, count_failed, count_ready
 from .compose import compose_caption, recompose_work_cards
 from .config import get_settings
 from .db import SessionLocal
@@ -54,10 +55,11 @@ def _ref_paths(work_id: int, cards: list[dict]) -> list[Path]:
 async def run_generate_story(work_id: int) -> None:
     db = SessionLocal()
     try:
-        clear_cancel(work_id)
+        # 取消标记由路由在「新开任务」时 clear；此处只检查，避免抹掉用户刚点的取消
         work = db.get(Work, work_id)
         if not work:
             return
+        _ensure_not_cancelled(work_id)
         _touch(work, status="story_generating", progress="正在生成故事…")
         db.commit()
         _ensure_not_cancelled(work_id)
@@ -100,13 +102,28 @@ def _outpaint_progress_suffix(*, with_images: bool, use_seq: bool) -> str:
     return "，开始组图出图…" if use_seq else "，开始逐张出图…"
 
 
+def _clear_card_image_files(work_id: int) -> None:
+    cdir = cards_dir(work_id)
+    if not cdir.is_dir():
+        return
+    for p in cdir.iterdir():
+        if not p.is_file():
+            continue
+        if p.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}:
+            continue
+        try:
+            p.unlink()
+        except OSError:
+            logger.warning("failed to remove stale card image %s", p)
+
+
 async def run_generate_cards(work_id: int, *, with_images: bool = True) -> None:
     db = SessionLocal()
     try:
-        clear_cancel(work_id)
         work = db.get(Work, work_id)
         if not work:
             return
+        _ensure_not_cancelled(work_id)
         _touch(work, status="cards_generating", progress="正在拆分镜…")
         db.commit()
         _ensure_not_cancelled(work_id)
@@ -116,6 +133,8 @@ async def run_generate_cards(work_id: int, *, with_images: bool = True) -> None:
         work = db.get(Work, work_id)
         if not work:
             return
+        # 整组重分镜：清掉旧成片，避免轮询时仍显示上一轮图片
+        _clear_card_image_files(work_id)
         work.characters = characters
         work.set_cards(cards)
         settings = get_settings()
@@ -146,16 +165,20 @@ async def run_generate_cards(work_id: int, *, with_images: bool = True) -> None:
         work = db.get(Work, work_id)
         if work:
             cards = work.get_cards()
-            ready = sum(
-                1
-                for c in cards
-                if isinstance(c, dict) and (c.get("image_url") or c.get("status") == "ready")
-            )
-            if ready > 0:
+            ready = count_ready(cards)
+            failed = count_failed(cards)
+            if ready > 0 and failed == 0:
                 _touch(
                     work,
                     status="cards_ready",
                     progress=f"已取消（保留 {ready}/{len(cards)} 张）",
+                    error="用户取消了出图；已保留已完成卡片（进行中请求可能仍计费）",
+                )
+            elif ready > 0:
+                _touch(
+                    work,
+                    status="cards_failed",
+                    progress=f"已取消（就绪 {ready}/{len(cards)}，失败 {failed}）",
                     error="用户取消了出图；已保留已完成卡片（进行中请求可能仍计费）",
                 )
             else:
@@ -381,30 +404,35 @@ async def _render_sequential_batches(
 
 
 async def _finish_cards_status(db: Session, work_id: int, cards: list[dict]) -> None:
-    failed = sum(1 for c in cards if c.get("status") == "failed")
+    failed = count_failed(cards)
+    ready = count_ready(cards)
     total = len(cards)
     work = db.get(Work, work_id)
     if not work:
         return
-    if failed and failed == total:
-        _touch(work, status="cards_failed", error=f"全部 {total} 张出图失败")
+    if failed:
+        # 任一失败 → cards_failed，避免「部分失败仍像完全就绪」
+        msg = f"出图完成 {ready}/{total}，失败 {failed} 张可单卡重画"
+        _touch(
+            work,
+            status="cards_failed",
+            progress=msg,
+            error=f"{failed} 张出图失败" if failed == total else msg,
+        )
     else:
-        msg = f"图文卡已就绪（{total - failed}/{total}）"
-        if failed:
-            msg += f"，失败 {failed} 张可单卡重画"
-        _touch(work, status="cards_ready", progress=msg)
+        _touch(work, status="cards_ready", progress=f"图文卡已就绪（{ready}/{total}）", error="")
     db.commit()
 
 
-async def run_regen_card(work_id: int, index: int) -> None:
+async def run_regen_card(work_id: int, index: int, resume_status: str | None = None) -> None:
     db = SessionLocal()
-    prev_status = "cards_ready"
+    allowed_resume = {"cards_ready", "cards_failed", "publish_ready", "done"}
+    prev_status = resume_status if resume_status in allowed_resume else "cards_ready"
     try:
-        clear_cancel(work_id)
         work = db.get(Work, work_id)
         if not work:
             return
-        prev_status = work.status if work.status not in {"cards_generating"} else "cards_ready"
+        _ensure_not_cancelled(work_id)
         cards = work.get_cards()
         target = None
         for c in cards:
@@ -412,7 +440,7 @@ async def run_regen_card(work_id: int, index: int) -> None:
                 target = c
                 break
         if not target:
-            _touch(work, error=f"找不到第 {index} 卡")
+            _touch(work, status=prev_status, error=f"找不到第 {index} 卡")
             db.commit()
             return
 
@@ -431,27 +459,72 @@ async def run_regen_card(work_id: int, index: int) -> None:
                 cards[i] = updated
                 break
         work.set_cards(cards)
-        # 单卡失败不拖垮整单：回到可审状态
-        resume = prev_status if prev_status in {"cards_ready", "publish_ready", "done"} else "cards_ready"
-        if updated.get("status") == "failed":
+        any_failed = count_failed(cards) > 0
+        render_failed = updated.get("status") == "failed" or any_failed
+
+        if render_failed:
             _touch(
                 work,
-                status=resume if resume != "done" else "cards_ready",
+                status="cards_failed",
                 progress=f"第 {index} 张重画失败，其余卡片保留",
                 error=str(updated.get("error") or "单卡重画失败"),
             )
+            db.commit()
         else:
+            # 先落成片状态，再单独重建 ZIP——ZIP 失败不得把成功图标成 failed
+            next_status = (
+                prev_status
+                if prev_status in {"publish_ready", "done"}
+                else "cards_ready"
+            )
             _touch(
                 work,
-                status=resume if resume != "done" else "cards_ready",
+                status=next_status,
                 progress=f"第 {index} 张已更新",
                 error="",
             )
-        db.commit()
+            db.commit()
+            if prev_status in {"publish_ready", "done"}:
+                try:
+                    _, zip_progress = _publish_progress(work)
+                    work = db.get(Work, work_id)
+                    if work:
+                        _touch(
+                            work,
+                            status=prev_status,
+                            progress=f"第 {index} 张已更新；{zip_progress}",
+                            error="",
+                        )
+                        db.commit()
+                except Exception as zip_exc:  # noqa: BLE001
+                    logger.exception(
+                        "publish zip rebuild failed after regen work=%s idx=%s",
+                        work_id,
+                        index,
+                    )
+                    work = db.get(Work, work_id)
+                    if work:
+                        _touch(
+                            work,
+                            status=prev_status,
+                            progress=f"第 {index} 张已更新；发布包重建失败，请稍后重新下载 ZIP",
+                            error=f"发布包重建失败（成片已保存，无需重画）：{zip_exc}",
+                        )
+                        db.commit()
     except JobCancelled:
         work = db.get(Work, work_id)
         if work:
-            resume = prev_status if prev_status in {"cards_ready", "publish_ready"} else "cards_ready"
+            cards = work.get_cards()
+            ready = count_ready(cards)
+            failed = count_failed(cards)
+            if failed:
+                resume = "cards_failed"
+            elif ready:
+                resume = "cards_ready"
+            else:
+                resume = (
+                    prev_status if prev_status in {"cards_ready", "cards_failed"} else "cards_ready"
+                )
             _touch(
                 work,
                 status=resume,
@@ -463,48 +536,48 @@ async def run_regen_card(work_id: int, index: int) -> None:
         logger.exception("regen card failed")
         work = db.get(Work, work_id)
         if work:
-            # 异常也不整单 cards_failed
-            resume = prev_status if prev_status in {"cards_ready", "publish_ready"} else "cards_ready"
             cards = work.get_cards()
             for i, c in enumerate(cards):
                 if int(c.get("index") or 0) == index:
+                    # 若成片已成功写入 ready，勿被后续异常改回 failed
+                    if str(c.get("status") or "") == "ready":
+                        break
                     c["status"] = "failed"
                     c["error"] = str(exc)
                     cards[i] = c
                     break
             work.set_cards(cards)
-            _touch(
-                work,
-                status=resume,
-                progress=f"第 {index} 张重画异常，其余卡片保留",
-                error=str(exc),
-            )
+            if count_ready(cards) and not count_failed(cards):
+                resume = (
+                    prev_status
+                    if prev_status in {"publish_ready", "done", "cards_ready"}
+                    else "cards_ready"
+                )
+                _touch(
+                    work,
+                    status=resume,
+                    progress=f"第 {index} 张成片已保留（后续步骤异常）",
+                    error=str(exc),
+                )
+            else:
+                _touch(
+                    work,
+                    status="cards_failed",
+                    progress=f"第 {index} 张重画异常，其余卡片保留",
+                    error=str(exc),
+                )
             db.commit()
     finally:
         clear_cancel(work_id)
         db.close()
 
 
-def recompose_captions(db: Session, work: Work) -> Work:
-    """只重压旁白文字，不重新调用生图模型。"""
-    cards = work.get_cards()
-    if not cards:
-        raise ValueError("没有卡片可压字")
-    updated = recompose_work_cards(work.id, cards, work_dir(work.id))
-    work.set_cards(updated)
-    ready_n = sum(1 for c in updated if isinstance(c, dict) and c.get("image_url"))
-    _touch(work, progress=f"已重压旁白 {ready_n}/{len(updated)} 张")
-    db.commit()
-    db.refresh(work)
-    return work
-
-
-def prepare_publish(db: Session, work: Work) -> Path:
+def _publish_progress(work: Work) -> tuple[Path, str]:
+    """重建 ZIP，返回路径与进度文案（不改状态）。"""
     zip_path = build_publish_zip(work)
     warning = ""
     try:
         import json
-        from .publish_pack import work_dir
 
         meta_path = work_dir(work.id) / "publish" / "meta.json"
         if meta_path.exists():
@@ -515,6 +588,48 @@ def prepare_publish(db: Session, work: Work) -> Path:
     progress = "发布包已生成"
     if warning:
         progress = f"发布包已生成（不完整：{warning}）"
-    _touch(work, status="publish_ready", progress=progress, error="")
+    return zip_path, progress
+
+
+def recompose_captions(db: Session, work: Work) -> Work:
+    """只重压旁白文字，不重新调用生图模型。"""
+    cards = work.get_cards()
+    if not cards:
+        raise ValueError("没有卡片可压字")
+    updated = recompose_work_cards(work.id, cards, work_dir(work.id))
+    work.set_cards(updated)
+    ready_n = count_ready(updated)
+    failed_n = count_failed(updated)
+    pressed = sum(1 for c in updated if isinstance(c, dict) and c.get("composed_path"))
+    progress = f"已重压旁白 {pressed}/{len(updated)} 张（就绪 {ready_n}"
+    if failed_n:
+        progress += f"，失败 {failed_n} 保持失败态"
+    progress += "）"
+    # 仍有失败卡时不要留在 publish_ready/done
+    if failed_n and work.status in {"publish_ready", "done", "cards_ready"}:
+        _touch(work, status="cards_failed", progress=progress, error=f"{failed_n} 张仍为失败")
+    elif work.status in {"publish_ready", "done"}:
+        _, zip_progress = _publish_progress(work)
+        progress = f"{progress}；{zip_progress}"
+        _touch(work, progress=progress, error="")
+    else:
+        _touch(work, progress=progress)
+    db.commit()
+    db.refresh(work)
+    return work
+
+
+def prepare_publish(db: Session, work: Work, *, promote: bool = True) -> Path:
+    """重建发布包。
+
+    promote=True：审核通过路径，推进到 publish_ready（已是 done 则保持）。
+    promote=False：仅重建 ZIP（下载/补压），绝不把 done 打回 publish_ready。
+    """
+    zip_path, progress = _publish_progress(work)
+    if promote:
+        next_status = "done" if work.status == "done" else "publish_ready"
+        _touch(work, status=next_status, progress=progress, error="")
+    else:
+        _touch(work, progress=progress, error="")
     db.commit()
     return zip_path

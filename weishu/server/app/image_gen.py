@@ -65,11 +65,28 @@ def _file_to_data_url(path: Path, *, max_side: int = 768, jpeg_quality: int = 72
     return f"data:image/jpeg;base64,{b64}"
 
 
-async def _download(url: str, dest: Path) -> None:
-    async with httpx.AsyncClient(timeout=120) as client:
-        resp = await client.get(url)
-        resp.raise_for_status()
-        dest.write_bytes(resp.content)
+async def _download(url: str, dest: Path, *, attempts: int = 3) -> None:
+    """下载成片；瞬断时指数退避重试，降低「已计费却补画」风险。"""
+    last_exc: Exception | None = None
+    for i in range(max(1, attempts)):
+        try:
+            async with httpx.AsyncClient(timeout=120) as client:
+                resp = await client.get(url)
+                resp.raise_for_status()
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(resp.content)
+                return
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            if dest.exists():
+                try:
+                    dest.unlink()
+                except OSError:
+                    pass
+            if i + 1 < attempts:
+                await asyncio.sleep(0.6 * (2**i))
+                logger.warning("image download retry %s/%s: %s", i + 1, attempts, exc)
+    raise ImageGenError(f"下载失败（已重试 {attempts} 次）: {last_exc}") from last_exc
 
 
 def _extract_image_urls(data: dict) -> list[str]:
@@ -236,11 +253,26 @@ async def generate_sequential_images(
 
 async def _poll_task(base: str, key: str, task_id: str) -> dict:
     task_url = f"{base}/tasks/{task_id}"
+    soft_errors = 0
     async with httpx.AsyncClient(timeout=60) as client:
         for _ in range(90):
             await asyncio.sleep(3)
-            tr = await client.get(task_url, headers={"Authorization": f"Bearer {key}"})
-            tr.raise_for_status()
+            try:
+                tr = await client.get(task_url, headers={"Authorization": f"Bearer {key}"})
+                if tr.status_code >= 500:
+                    soft_errors += 1
+                    logger.warning("poll task %s soft http %s", task_id, tr.status_code)
+                    if soft_errors > 15:
+                        raise ImageGenError(f"轮询任务持续 5xx: {tr.status_code}")
+                    continue
+                tr.raise_for_status()
+            except (httpx.TransportError, httpx.TimeoutException) as exc:
+                soft_errors += 1
+                logger.warning("poll task %s network: %s", task_id, exc)
+                if soft_errors > 15:
+                    raise ImageGenError(f"轮询任务网络异常过多: {exc}") from exc
+                continue
+            soft_errors = 0
             td = tr.json()
             output = td.get("output") or {}
             status = output.get("task_status") or td.get("task_status")
@@ -750,11 +782,17 @@ async def generate_placeholder(prompt: str, dest: Path, caption: str = "") -> Pa
 
     draw = ImageDraw.Draw(img)
     try:
-        font = ImageFont.truetype("msyh.ttc", 36)
-        small = ImageFont.truetype("msyh.ttc", 24)
-    except OSError:
-        font = ImageFont.load_default()
-        small = font
+        from .compose import load_cjk_font
+
+        font = load_cjk_font(36)
+        small = load_cjk_font(24)
+    except Exception:  # noqa: BLE001
+        try:
+            font = ImageFont.truetype("msyh.ttc", 36)
+            small = ImageFont.truetype("msyh.ttc", 24)
+        except OSError:
+            font = ImageFont.load_default()
+            small = font
     draw.rectangle((40, 40, 1040, 1310), outline=(180, 140, 100), width=4)
     text = (caption or prompt or "占位图")[:80]
     draw.multiline_text((80, 560), f"[占位]\n{text}", fill=(90, 60, 40), font=font, spacing=8)
