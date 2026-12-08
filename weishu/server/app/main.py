@@ -6,12 +6,12 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import WORKS_DIR, get_settings
 from .db import init_db
-from .routers import prompts, works
+from .routers import auth, prompts, works
 
 logger = logging.getLogger("weishu")
 
@@ -50,6 +50,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth.router)
 app.include_router(works.router)
 app.include_router(prompts.router)
 
@@ -65,8 +66,11 @@ def health():
 
 
 if WEB_DIR.is_dir():
+    # 与学习者 /ai_work/xuexi/ops/ 同构：工作台挂在 /ops
     @app.get("/")
-    def index_page():
-        return FileResponse(WEB_DIR / "index.html")
+    def root_to_ops():
+        return RedirectResponse(url="/ops/", status_code=307)
 
+    app.mount("/ops", StaticFiles(directory=str(WEB_DIR), html=True), name="ops-web")
+    # 兼容旧链接 /static/*
     app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="web_static")

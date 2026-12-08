@@ -1,16 +1,29 @@
 # 阿里云部署 · 微述开发版（APP_ENV=dev）
 
-对外地址：**https://instockdetail.com/ai_work/weishu/**
+对外地址：**https://instockdetail.com/ai_work/weishu/**（根路径 307 到 `/ops/`）
+
+工作台：**https://instockdetail.com/ai_work/weishu/ops/**（对齐 `xuexi/ops`，账号密码登录）
+
+### 已 SSH 在服务器上时：用本机推安装包
+
+在 **Windows PowerShell**（不要在服务器 bash）执行：
+
+```powershell
+scp d:\code\ai_work\weishu\deploy\aliyun-dev\install-ops-bundle.sh zly-dev:/tmp/
+ssh zly-dev "bash /tmp/install-ops-bundle.sh"
+```
+
+然后浏览器打开 `/ops/`，Ctrl+F5。
 
 ## 架构
 
 ```text
-手机浏览器 / 电脑
-        │  https://instockdetail.com/ai_work/weishu/
+电脑浏览器（Ops 工作台）
+        │  https://instockdetail.com/ai_work/weishu/ops/
         ▼
   Nginx :80/443
   /ai_work/weishu/  ──proxy_pass──►  uvicorn 127.0.0.1:7104
-                                        │
+                                        │  /ops → StaticFiles(web)
                                         ▼
                                    SQLite + data/works
 ```
@@ -18,7 +31,8 @@
 | 项 | 值 |
 |----|-----|
 | 服务器目录 | `/opt/ai_work/weishu` |
-| 对外地址 | `https://instockdetail.com/ai_work/weishu/` |
+| 对外地址 | `https://instockdetail.com/ai_work/weishu/ops/`（对齐 xuexi/ops） |
+| 根路径 | `https://instockdetail.com/ai_work/weishu/` → 307 跳到 `/ops/` |
 | 健康检查 | `https://instockdetail.com/ai_work/weishu/health` |
 | 内网端口 | `7104`（仅本机，勿对公网开放） |
 | systemd | `weishu-api` |

@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     cors_origins: str = "*"
 
     weishu_token: str = "change-me-weishu-token"
+    # Ops 登录账号（对齐 xuexi/ops：用户名 + 密码）
+    weishu_username: str = ""
+    weishu_password: str = ""
 
     # deepseek / qwen / minimax —— 故事与分镜用；出图仍走 IMAGE_PROVIDER=wanx
     llm_provider: str = "minimax"

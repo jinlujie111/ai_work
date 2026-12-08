@@ -8,11 +8,11 @@
   const $ = (id) => document.getElementById(id);
 
   function apiBase() {
-    const hinted = (document.body && document.body.dataset.publicBase) || "";
+    // 对齐 xuexi/ops：页面在 /ai_work/weishu/ops/ 时，API 走 /ai_work/weishu
+    if (location.protocol === "file:") return "http://127.0.0.1:7104";
     const path = location.pathname || "";
-    if (hinted && path.indexOf(hinted) === 0) {
-      return hinted.replace(/\/$/, "");
-    }
+    const opsAt = path.lastIndexOf("/ops");
+    if (opsAt > 0) return path.slice(0, opsAt).replace(/\/$/, "");
     const m = path.match(/^(.*?\/ai_work\/weishu)(?:\/|$)/);
     if (m) return m[1].replace(/\/$/, "");
     return "";
@@ -62,9 +62,47 @@
     return res;
   }
 
+  function showLogin(err) {
+    const gate = $("loginGate");
+    const desk = $("desk");
+    if (desk) {
+      desk.hidden = true;
+      desk.setAttribute("hidden", "");
+    }
+    if (gate) {
+      gate.hidden = false;
+      gate.removeAttribute("hidden");
+    }
+    const errEl = $("loginErr");
+    if (errEl) {
+      if (err) {
+        errEl.hidden = false;
+        errEl.removeAttribute("hidden");
+        errEl.textContent = err;
+      } else {
+        errEl.hidden = true;
+        errEl.setAttribute("hidden", "");
+      }
+    }
+    if ($("login-user")) $("login-user").value = "";
+    if ($("login-pass")) $("login-pass").value = "";
+  }
+
+  function showDesk() {
+    const gate = $("loginGate");
+    const desk = $("desk");
+    if (gate) {
+      gate.hidden = true;
+      gate.setAttribute("hidden", "");
+    }
+    if (desk) {
+      desk.hidden = false;
+      desk.removeAttribute("hidden");
+    }
+  }
+
   function openTokenDialog() {
-    $("token-input").value = token();
-    $("token-dialog").showModal();
+    showLogin();
   }
 
   function escapeHtml(s) {
@@ -712,9 +750,45 @@
 
   // events
   $("btn-token").onclick = openTokenDialog;
-  $("token-form").onsubmit = (ev) => {
-    const val = ev.submitter && ev.submitter.value;
-    if (val === "ok") setToken($("token-input").value);
+  $("btn-logout").onclick = () => {
+    localStorage.removeItem(TOKEN_KEY);
+    stopPoll();
+    currentId = null;
+    currentWork = null;
+    showLogin();
+  };
+  $("token-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const username = ($("login-user").value || "").trim();
+    const password = ($("login-pass").value || "").trim();
+    if (!username || !password) {
+      showLogin("请填写用户名和密码");
+      return;
+    }
+    try {
+      $("loginBtn").disabled = true;
+      const res = await fetch(url("/api/auth/login"), {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const detail = data.detail;
+        const msg = typeof detail === "string" ? detail : "用户名或密码错误";
+        throw new Error(msg);
+      }
+      if (!data.token) throw new Error("登录失败：未返回令牌");
+      setToken(data.token);
+      showDesk();
+      clearWorkbench();
+      await loadList();
+    } catch (e) {
+      localStorage.removeItem(TOKEN_KEY);
+      showLogin(e.message || "登录失败");
+    } finally {
+      if ($("loginBtn")) $("loginBtn").disabled = false;
+    }
   };
 
   $("btn-create").onclick = async () => {
@@ -858,7 +932,11 @@
     }
   );
 
-  if (!token()) openTokenDialog();
-  clearWorkbench();
-  loadList();
+  if (!token()) {
+    showLogin();
+  } else {
+    showDesk();
+    clearWorkbench();
+    loadList().catch(() => showLogin("请重新登录"));
+  }
 })();

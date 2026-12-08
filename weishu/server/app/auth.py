@@ -17,4 +17,4 @@ def require_token(
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "服务端未配置 WEISHU_TOKEN")
     got = (creds.credentials if creds else "").strip()
     if got != expected:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "未授权，请先填写访问令牌")
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "未授权，请先登录")

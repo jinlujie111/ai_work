@@ -3,20 +3,45 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#eef0ec" />
+  <meta name="theme-color" content="#e9eeed" />
   <title>微述 · 工作台</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="static/styles.css" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=IBM+Plex+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
 </head>
-<body data-finesse="desk-ai-console-sage-ledger-2026-12-08" data-public-base="/ai_work/weishu">
-  <div class="desk" id="desk">
-    <!-- LEFT: queue -->
+<body data-finesse="desk-ops-teal-clay-2026-12-08">
+  <!-- 登录门：对齐学习者 Ops -->
+  <div class="login-gate" id="loginGate">
+    <form class="login-card" id="token-form" action="#" method="post">
+      <div class="login-brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <strong>微述 Ops</strong>
+          <span>请登录后进入工作台</span>
+        </div>
+      </div>
+      <label class="login-field">
+        <span>用户名</span>
+        <input id="login-user" name="username" type="text" autocomplete="username" placeholder="登录账户" required />
+      </label>
+      <label class="login-field">
+        <span>密码</span>
+        <input id="login-pass" name="password" type="password" autocomplete="current-password" placeholder="登录密码" required />
+      </label>
+      <p class="login-err" id="loginErr" hidden></p>
+      <button type="submit" class="btn login-btn" id="loginBtn" value="ok">进入工作台</button>
+    </form>
+  </div>
+
+  <div class="desk" id="desk" hidden>
     <aside class="rail" aria-label="作品队列">
       <div class="rail-brand">
-        <div class="rail-title">微述</div>
-        <p class="rail-tag">一句话，成一组图</p>
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <strong>微述 Ops</strong>
+          <span class="rail-tag">图文工作台</span>
+        </div>
       </div>
       <div class="rail-section">
         <div class="rail-label">作品队列</div>
@@ -24,18 +49,18 @@
         <p id="list-empty" class="rail-empty">还没有作品</p>
       </div>
       <div class="rail-foot">
-        <button type="button" id="btn-token" class="rail-ghost">令牌</button>
+        <button type="button" id="btn-token" class="rail-ghost">重新登录</button>
+        <button type="button" id="btn-logout" class="rail-ghost">退出</button>
       </div>
     </aside>
 
-    <!-- CENTER: run stream -->
     <section class="stream-col" aria-label="运行流">
       <header class="stream-top">
         <div class="run-badge" id="run-badge" data-mode="idle">
           <span class="run-dot" aria-hidden="true"></span>
           <div>
             <strong id="run-title">就绪</strong>
-            <span id="run-sub">写一句灵感，开始一组头条图文</span>
+            <span id="run-sub">写一句灵感，开始一组头条/抖音图文</span>
           </div>
         </div>
         <div class="stream-top-actions">
@@ -48,7 +73,7 @@
       <div class="stream-scroll" id="stream-scroll">
         <div id="stream-empty" class="stream-empty">
           <h1>今日一篇</h1>
-          <p>输入灵感 → 审故事 → 分镜出图 → 复制发头条。左侧队列，右侧成片。</p>
+          <p>输入灵感 → 审故事 → 分镜出图 → 复制发头条/抖音。左侧队列，右侧成片。</p>
         </div>
         <div id="run-stream" class="run-stream hidden" aria-live="polite"></div>
       </div>
@@ -60,14 +85,13 @@
       </footer>
     </section>
 
-    <!-- RIGHT: artifact / publish -->
     <aside class="aside" id="aside" aria-label="成片与发布">
       <div class="aside-head">
         <span>成片 / 发布</span>
         <button type="button" id="btn-aside-close" class="icon-btn mobile-only" aria-label="关闭">×</button>
       </div>
       <div id="aside-idle" class="aside-idle">
-        <p>选中左侧作品后，这里显示故事摘要、分镜预览与发头条动作。</p>
+        <p>选中左侧作品后，这里显示故事摘要、分镜预览与发头条/抖音动作。</p>
       </div>
       <div id="aside-body" class="aside-body hidden">
         <div class="receipt" id="receipt"></div>
@@ -83,7 +107,7 @@
         </div>
         <div id="aside-publish" class="aside-publish hidden">
           <div class="kicker">发布到平台</div>
-          <p class="pub-note">个人号无官方直发接口；下面是半自动：复制文案 → 存图 → 打开 App 粘贴。勿用模拟点击，易封号。</p>
+          <p class="pub-note">个人号无官方直发；半自动：复制 → 存图 → App 粘贴。</p>
           <div class="plat-tabs" role="tablist">
             <button type="button" class="plat-tab active" data-plat="toutiao" role="tab" aria-selected="true">今日头条</button>
             <button type="button" class="plat-tab" data-plat="douyin" role="tab" aria-selected="false">抖音图文</button>
@@ -104,7 +128,7 @@
           </div>
           <div id="plat-panel-douyin" class="plat-panel hidden">
             <ol class="pub-steps" id="steps-douyin">
-              <li data-step="copy">① 复制抖音图文文案（含话题）</li>
+              <li data-step="copy">① 复制抖音图文文案</li>
               <li data-step="images">② 按序保存图片到相册</li>
               <li data-step="open">③ 打开抖音 → 发布 → 图文 → 选图粘贴</li>
             </ol>
@@ -126,7 +150,6 @@
 
   <div id="drawer-mask" class="drawer-mask hidden" hidden></div>
 
-  <!-- Hidden action sources for approval cards (cloned into stream) -->
   <div class="sr-only" aria-hidden="true">
     <button type="button" id="btn-approve-story">通过并分镜出图</button>
     <button type="button" id="btn-reject-story">打回重写</button>
@@ -135,18 +158,6 @@
     <button type="button" id="btn-recompose-cards">补压旁白</button>
     <button type="button" id="btn-regen-cards">整组分镜重来</button>
   </div>
-
-  <dialog id="token-dialog">
-    <form method="dialog" id="token-form">
-      <h3>访问令牌</h3>
-      <p class="muted">与服务器 <code>WEISHU_TOKEN</code> 一致</p>
-      <input id="token-input" type="password" autocomplete="current-password" placeholder="粘贴令牌" />
-      <div class="actions">
-        <button value="cancel" class="ghost">取消</button>
-        <button value="ok" class="primary">保存</button>
-      </div>
-    </form>
-  </dialog>
 
   <dialog id="prompt-dialog">
     <form method="dialog" id="prompt-form" class="prompt-form">
@@ -170,6 +181,9 @@
     </form>
   </dialog>
 
-  <script src="static/app.js"></script>
+  <!-- 兼容旧脚本若仍引用 token-dialog -->
+  <dialog id="token-dialog" hidden></dialog>
+
+  <script src="./app.js"></script>
 </body>
 </html>
