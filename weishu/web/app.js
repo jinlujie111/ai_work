@@ -268,13 +268,21 @@
     loadList();
   }
 
-  async function refreshWork(id, scrollStream) {
+  async function refreshWork(id, shouldScrollStream) {
     try {
       const w = await api(`/api/works/${id}`);
       currentWork = w;
-      renderWorkbench(w, scrollStream);
+      renderWorkbench(w, shouldScrollStream !== false);
     } catch (e) {
-      setRunBadge("failed", "加载失败", e.message);
+      setRunBadge("failed", "加载失败", e.message || String(e));
+      // 接口已成功但渲染中断时：尽量把右侧发布区补上，避免「打开右侧发布」空白
+      if (currentWork && currentWork.id === id) {
+        try {
+          renderAside(currentWork);
+        } catch (_) {
+          /* ignore */
+        }
+      }
     }
   }
 
@@ -681,7 +689,23 @@
           } else if (act === "regen-card") {
             await api(`/api/works/${currentId}/cards/${index}/regen`, { method: "POST" });
           } else if (act === "focus-publish") {
+            // 加载流曾中断时 aside 可能仍是占位；先用当前作品把发布区画出来
+            if (currentWork) {
+              try {
+                renderAside(currentWork);
+              } catch (err) {
+                console.warn("renderAside", err);
+              }
+            }
             openDrawer("aside");
+            const pub = $("aside-publish");
+            if (pub && !pub.classList.contains("hidden")) {
+              pub.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            } else if (!currentWork) {
+              alert("请先在左侧选中一组作品");
+            } else if (!["publish_ready", "done"].includes(currentWork.status)) {
+              alert("请先「图文通过」生成发布包，右侧才会出现头条/抖音操作");
+            }
             return;
           }
           await refreshWork(currentId, true);
@@ -781,11 +805,12 @@
     $("btn-stop").disabled = true;
   }
 
-  function renderWorkbench(w, scrollStream) {
+  function renderWorkbench(w, shouldScrollStream) {
     syncRunForWork(w);
-    renderStream(w);
+    // 先画右侧，避免后续步骤抛错时 aside 一直停在占位文案
     renderAside(w);
-    if (scrollStream !== false) {
+    renderStream(w);
+    if (shouldScrollStream !== false) {
       const scroller = $("stream-scroll");
       if (scroller) scroller.scrollTop = scroller.scrollHeight;
     }
