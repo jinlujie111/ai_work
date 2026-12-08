@@ -47,6 +47,7 @@ class WorkOut(BaseModel):
     characters: str = ""
     topics: list[str] = []
     cards: list[CardOut] = []
+    lookbook_url: str | None = None
     progress_message: str = ""
     error_message: str = ""
     created_at: datetime | None = None
@@ -87,6 +88,10 @@ class WorkOut(BaseModel):
                     status=status,
                 )
             )
+        lookbook = cdir / "lookbook_raw.png"
+        lookbook_url = (
+            signed_card_url(work.id, "lookbook_raw.png") if lookbook.exists() else None
+        )
         return cls(
             id=work.id,
             status=work.status,
@@ -96,6 +101,7 @@ class WorkOut(BaseModel):
             characters=getattr(work, "characters", None) or "",
             topics=work.get_topics(),
             cards=cards,
+            lookbook_url=lookbook_url,
             progress_message=work.progress_message or "",
             error_message=work.error_message or "",
             created_at=work.created_at,

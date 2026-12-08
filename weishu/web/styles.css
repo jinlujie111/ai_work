@@ -610,6 +610,29 @@ body {
   margin-top: 8px;
 }
 
+.lookbook-block {
+  margin-top: 8px;
+}
+
+.lookbook-block .lookbook-img {
+  display: block;
+  width: 100%;
+  max-width: 360px;
+  margin: 0 auto 10px;
+  border-radius: var(--r-sm);
+  background: var(--bg-2, #f3f1ec);
+}
+
+.lookbook-chars {
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: 0.8rem;
+  color: var(--ink-2);
+  margin: 0;
+  max-height: 8rem;
+  overflow: auto;
+}
+
 .story-block h3 {
   font-family: var(--display);
   font-size: 1.05rem;

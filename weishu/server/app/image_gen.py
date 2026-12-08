@@ -413,12 +413,13 @@ async def _generate_openai_compat(
         composition=composition,
     )
     full = (final_prompt_override or packed["final_prompt"])[:4800]
-    if ref_image_paths:
-        existing = [p for p in ref_image_paths if p.exists()]
-        if existing:
-            full = (
-                f"{full}\n保持与参考图人物五官、服装、发型一致，同一角色连续分镜。"
-            )[:4800]
+    existing_refs = [p for p in (ref_image_paths or []) if p.exists()]
+    if existing_refs:
+        full = (
+            f"{full}\n【强约束·参考图】人物五官/发型/年龄/服装必须以参考图"
+            f"（含定妆设定图）为准；场景文案只改变姿势、表情、环境与构图，"
+            f"禁止换脸、换装、换年龄段；同一角色连续分镜。"
+        )[:4800]
     size = _media_size()
     # 竖图产品默认强化 4:5，减少方图被压进下半区的空白
     if "x" in size.lower():
@@ -432,13 +433,18 @@ async def _generate_openai_compat(
     base = settings.image_openai_base()
     model = settings.resolve_wanx_model()
     quality = settings.resolve_mao88888_quality()
-    ref_data_urls = [_file_to_data_url(p) for p in (ref_image_paths or []) if p.exists()]
+    # 定妆图稍高清，其余参考控制体积；总数由调用方截断到 ≤9
+    ref_data_urls: list[str] = []
+    for p in existing_refs:
+        side = 1024 if p.name.lower().startswith("lookbook") else 768
+        ref_data_urls.append(_file_to_data_url(p, max_side=side))
 
     headers = {
         "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",
     }
     timeout = httpx.Timeout(connect=30, read=settings.image_timeout, write=60, pool=30)
+    require_refs = bool(ref_data_urls)
 
     # —— 1) 媒体协议（lk888 / mao88888 对 wan2.7 的要求）——
     params: dict = {
@@ -455,14 +461,21 @@ async def _generate_openai_compat(
 
     async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.post(media_url, headers=headers, json=media_body)
-        if resp.status_code >= 400 and "images" in params:
-            params.pop("images", None)
-            media_body = {"model": model, "params": params}
-            resp = await client.post(media_url, headers=headers, json=media_body)
+        # 有参考图时禁止静默剥掉 images 退回纯文生图
+        if resp.status_code >= 400 and "images" in params and require_refs:
+            raise ImageGenError(
+                f"media/generate 拒收参考图（已中止，避免无定妆出图）: "
+                f"{resp.status_code} {resp.text[:300]}"
+            )
         if resp.status_code >= 400 and params.get("quality"):
             params.pop("quality", None)
             media_body = {"model": model, "params": params}
             resp = await client.post(media_url, headers=headers, json=media_body)
+            if resp.status_code >= 400 and "images" in params and require_refs:
+                raise ImageGenError(
+                    f"media/generate 拒收参考图（已中止）: "
+                    f"{resp.status_code} {resp.text[:300]}"
+                )
         # 像素尺寸被拒时：先试 1080x1350，再退 2K（尽量保住竖图）
         if resp.status_code >= 400 and "x" in str(params.get("size") or "").lower():
             if params.get("size") != "1080x1350":
@@ -473,10 +486,20 @@ async def _generate_openai_compat(
                 params["size"] = "2K"
                 media_body = {"model": model, "params": params}
                 resp = await client.post(media_url, headers=headers, json=media_body)
+            if resp.status_code >= 400 and "images" in params and require_refs:
+                raise ImageGenError(
+                    f"media/generate 拒收参考图（已中止）: "
+                    f"{resp.status_code} {resp.text[:300]}"
+                )
 
         if resp.status_code < 400:
             data = resp.json()
-            logger.info("media/generate model=%s quality=%s", model, quality)
+            logger.info(
+                "media/generate model=%s quality=%s refs=%s",
+                model,
+                quality,
+                len(ref_data_urls),
+            )
             direct = _extract_media_result_url(data) or (
                 _extract_openai_images(data)[0][0]
                 if _extract_openai_images(data) and _extract_openai_images(data)[0][1] == "url"
@@ -518,9 +541,11 @@ async def _generate_openai_compat(
             oai_body["image"] = ref_data_urls[0] if len(ref_data_urls) == 1 else ref_data_urls
         oai_url = f"{base}/images/generations"
         resp = await client.post(oai_url, headers=headers, json=oai_body)
-        if resp.status_code >= 400 and "image" in oai_body:
-            oai_body.pop("image", None)
-            resp = await client.post(oai_url, headers=headers, json=oai_body)
+        if resp.status_code >= 400 and "image" in oai_body and require_refs:
+            raise ImageGenError(
+                f"images/generations 拒收参考图（已中止）: "
+                f"{resp.status_code} {resp.text[:300]}; media={media_err}"
+            )
         if resp.status_code >= 400 and "quality" in oai_body:
             oai_body.pop("quality", None)
             resp = await client.post(oai_url, headers=headers, json=oai_body)
@@ -730,7 +755,8 @@ async def _generate_wanx_legacy(
     # 旧 text2image 不接参考图文件：把定妆约束写进 prompt，避免静默丢弃
     if ref_image_paths and any(p.exists() for p in ref_image_paths):
         full_prompt = (
-            f"{full_prompt}。必须与已定妆人物五官发型服装一致，同一角色连续分镜，勿换脸换装。"
+            f"{full_prompt}。【强约束】必须与定妆/参考图人物五官发型服装年龄一致，"
+            f"场景只改姿势环境，勿换脸换装换年龄，同一角色连续分镜。"
         )
         logger.info("wanx legacy: ref images folded into prompt (no image input API)")
     base = settings.image_dashscope_base()

@@ -46,7 +46,9 @@ def recover_stale_generating(db: Session) -> int:
     # SQLite 常存 naive datetime，统一成可比较对象
     cutoff_naive = cutoff.replace(tzinfo=None)
     rows = db.scalars(
-        select(Work).where(Work.status.in_(("story_generating", "cards_generating")))
+        select(Work).where(
+            Work.status.in_(("story_generating", "lookbook_generating", "cards_generating"))
+        )
     ).all()
     n = 0
     for work in rows:
@@ -60,6 +62,10 @@ def recover_stale_generating(db: Session) -> int:
         if stale_status == "story_generating":
             work.status = "story_failed"
             work.error_message = f"生成超时（>{minutes} 分钟未完成），已自动回收"
+        elif stale_status == "lookbook_generating":
+            work.status = "lookbook_failed"
+            work.error_message = f"定妆生成超时（>{minutes} 分钟未完成），已自动回收"
+            work.progress_message = "定妆超时已回收"
         else:
             # 有部分成片则回到可审/失败态，否则失败
             cards = work.get_cards()

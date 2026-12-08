@@ -158,6 +158,33 @@ def main() -> None:
     assert callable(prepare_publish)
     assert callable(_publish_progress)
     assert callable(require_token)
+
+    # 定妆 + 滑动窗口参考：第 15 镜 = lookbook + 最近 8 张就绪卡
+    from app.service import LOOKBOOK_RAW_NAME, MAX_REF_IMAGES, collect_ref_paths
+    from app.publish_pack import cards_dir as _cards_dir
+
+    ref_wid = 999002
+    cdir = _cards_dir(ref_wid)
+    cdir.mkdir(parents=True, exist_ok=True)
+    (cdir / LOOKBOOK_RAW_NAME).write_bytes(b"\x89PNG\r\n\x1a\n")
+    fake_cards = []
+    for i in range(1, 15):
+        raw = cdir / f"{i:02d}_raw.png"
+        raw.write_bytes(b"\x89PNG\r\n\x1a\n")
+        fake_cards.append({"index": i, "status": "ready", "image_path": f"cards/{i:02d}_raw.png"})
+    refs15 = collect_ref_paths(ref_wid, fake_cards, for_index=15)
+    assert len(refs15) == MAX_REF_IMAGES, len(refs15)
+    assert refs15[0].name == LOOKBOOK_RAW_NAME
+    assert [p.name for p in refs15[1:]] == [f"{i:02d}_raw.png" for i in range(7, 15)]
+    refs4 = collect_ref_paths(ref_wid, fake_cards, for_index=4)
+    assert [p.name for p in refs4] == [LOOKBOOK_RAW_NAME, "01_raw.png", "02_raw.png", "03_raw.png"]
+    print("lookbook sliding refs ok", MAX_REF_IMAGES)
+
+    schema_paths = set((app.openapi().get("paths") or {}).keys())
+    assert "/api/works/{work_id}/lookbook/approve" in schema_paths
+    assert "/api/works/{work_id}/lookbook/regen" in schema_paths
+    print("lookbook routes ok")
+
     print("ALL SMOKE CHECKS PASSED")
 
 

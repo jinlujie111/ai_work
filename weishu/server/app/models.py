@@ -9,7 +9,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base
 
 # draft → story_generating → story_ready → story_approved
-# → cards_generating → cards_ready → cards_approved → publish_ready → done
+# → lookbook_generating → lookbook_ready → cards_generating
+# → cards_ready → cards_approved → publish_ready → done
 # 任一步失败：*_failed；打回：回到上一可编辑态
 
 

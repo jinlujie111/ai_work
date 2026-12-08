@@ -17,6 +17,10 @@ from .story import generate_story, split_story_to_cards
 
 logger = logging.getLogger("weishu.service")
 
+LOOKBOOK_RAW_NAME = "lookbook_raw.png"
+# mao / media 通道常见上限约 9 张参考图；定妆常驻占 1 席，其余给最近成功分镜
+MAX_REF_IMAGES = 9
+
 
 class JobCancelled(Exception):
     """用户请求取消后台任务。"""
@@ -35,21 +39,66 @@ def _ensure_not_cancelled(work_id: int) -> None:
         raise JobCancelled(f"work {work_id} cancelled")
 
 
-def _ref_paths(work_id: int, cards: list[dict]) -> list[Path]:
-    """取已就绪的第 1 张 raw 作为定妆参考（若有）。"""
+def lookbook_raw_path(work_id: int) -> Path:
+    return cards_dir(work_id) / LOOKBOOK_RAW_NAME
+
+
+def _card_raw_path(work_id: int, card: dict) -> Path | None:
+    """解析一张已落盘的 raw 路径。"""
     root = work_dir(work_id)
-    for c in cards:
-        if int(c.get("index") or 0) != 1:
-            continue
-        rel = c.get("image_path")
-        if rel:
-            p = root / rel
-            if p.exists():
-                return [p]
-        alt = cards_dir(work_id) / "01_raw.png"
+    rel = card.get("image_path")
+    if rel:
+        p = root / str(rel)
+        if p.exists():
+            return p
+    idx = int(card.get("index") or 0)
+    if idx > 0:
+        alt = cards_dir(work_id) / f"{idx:02d}_raw.png"
         if alt.exists():
-            return [alt]
-    return []
+            return alt
+    return None
+
+
+def collect_ref_paths(
+    work_id: int,
+    cards: list[dict],
+    *,
+    for_index: int,
+    max_refs: int = MAX_REF_IMAGES,
+) -> list[Path]:
+    """定妆图常驻 + 当前镜之前最近成功卡，总数不超过 max_refs。
+
+    例：for_index=4 → lookbook + 1..3；for_index=9 → lookbook + 1..8；
+    for_index=15 → lookbook + 7..14（最近 8 张 + 定妆 = 9）。
+    """
+    refs: list[Path] = []
+    lookbook = lookbook_raw_path(work_id)
+    if lookbook.exists():
+        refs.append(lookbook)
+
+    prev: list[tuple[int, Path]] = []
+    for c in cards:
+        if not isinstance(c, dict):
+            continue
+        idx = int(c.get("index") or 0)
+        if idx <= 0 or idx >= for_index:
+            continue
+        if not card_is_ready(c):
+            continue
+        path = _card_raw_path(work_id, c)
+        if path is not None:
+            prev.append((idx, path))
+    prev.sort(key=lambda x: x[0])
+    slots = max(0, int(max_refs) - len(refs))
+    if slots and prev:
+        chosen = prev[-slots:]
+        refs.extend(p for _, p in chosen)
+    return refs
+
+
+def _ref_paths(work_id: int, cards: list[dict]) -> list[Path]:
+    """组图批次：定妆 + 已就绪分镜（截断到上限）。"""
+    return collect_ref_paths(work_id, cards, for_index=10**9)
 
 
 async def run_generate_story(work_id: int) -> None:
@@ -102,7 +151,7 @@ def _outpaint_progress_suffix(*, with_images: bool, use_seq: bool) -> str:
     return "，开始组图出图…" if use_seq else "，开始逐张出图…"
 
 
-def _clear_card_image_files(work_id: int) -> None:
+def _clear_card_image_files(work_id: int, *, keep_lookbook: bool = False) -> None:
     cdir = cards_dir(work_id)
     if not cdir.is_dir():
         return
@@ -111,20 +160,60 @@ def _clear_card_image_files(work_id: int) -> None:
             continue
         if p.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}:
             continue
+        if keep_lookbook and p.name.lower().startswith("lookbook"):
+            continue
         try:
             p.unlink()
         except OSError:
             logger.warning("failed to remove stale card image %s", p)
 
 
+def _lookbook_prompt(characters: str) -> str:
+    chars = (characters or "").strip() or "保持故事主要人物外貌一致"
+    return (
+        "绘本角色定妆设定图（character lookbook）。浅色干净中性背景，"
+        "一次性画出本故事全部主要人物；每人面部清晰可辨，半身或全身站姿，"
+        "服装发型年龄与定妆描述严格一致；可并排或自然分组。"
+        "不要剧情动作、不要具体故事场景、画面上不要出现文字或旁白。\n"
+        f"人物外观设定：{chars}\n"
+        "统一插画风格，竖构图4:5。"
+    )
+
+
+async def _generate_lookbook(work_id: int, characters: str) -> Path:
+    dest = lookbook_raw_path(work_id)
+    settings = get_settings()
+    key = settings.image_api_key()
+    if not key:
+        await image_gen.generate_placeholder(
+            _lookbook_prompt(characters),
+            dest,
+            caption="定妆",
+        )
+        return dest
+    await image_gen.generate_image(
+        "角色定妆设定图",
+        dest,
+        characters=characters,
+        action="并排站立展示全身/半身",
+        mood="中性、无剧情",
+        composition="浅色背景，人物清晰可辨，竖构图4:5",
+        ref_image_paths=None,
+        final_prompt_override=_lookbook_prompt(characters),
+    )
+    return dest
+
+
 async def run_generate_cards(work_id: int, *, with_images: bool = True) -> None:
+    """拆分镜；若 with_images 则先出定妆图并停在 lookbook_ready，等用户确认后再出分镜。"""
     db = SessionLocal()
     try:
         work = db.get(Work, work_id)
         if not work:
             return
         _ensure_not_cancelled(work_id)
-        _touch(work, status="cards_generating", progress="正在拆分镜…")
+        status0 = "lookbook_generating" if with_images else "cards_generating"
+        _touch(work, status=status0, progress="正在拆分镜…")
         db.commit()
         _ensure_not_cancelled(work_id)
 
@@ -133,35 +222,154 @@ async def run_generate_cards(work_id: int, *, with_images: bool = True) -> None:
         work = db.get(Work, work_id)
         if not work:
             return
-        # 整组重分镜：清掉旧成片，避免轮询时仍显示上一轮图片
-        _clear_card_image_files(work_id)
+        # 整组重分镜：清掉旧成片与定妆，避免轮询仍显示上一轮
+        _clear_card_image_files(work_id, keep_lookbook=False)
         work.characters = characters
         work.set_cards(cards)
+        _touch(work, progress=f"已拆 {len(cards)} 镜" + ("，正在生成定妆图…" if with_images else ""))
+        db.commit()
+
+        if not with_images:
+            _touch(work, status="cards_ready", progress="分镜文案已就绪（未出图）")
+            db.commit()
+            return
+
+        _ensure_not_cancelled(work_id)
+        await _generate_lookbook(work_id, characters)
+        _ensure_not_cancelled(work_id)
+        work = db.get(Work, work_id)
+        if not work:
+            return
+        if not lookbook_raw_path(work_id).exists():
+            raise image_gen.ImageGenError("定妆图未生成")
+        _touch(
+            work,
+            status="lookbook_ready",
+            progress="定妆图已生成，请确认人物外观后再出分镜",
+            error="",
+        )
+        db.commit()
+    except JobCancelled:
+        logger.info("prepare lookbook cancelled id=%s", work_id)
+        work = db.get(Work, work_id)
+        if work:
+            _touch(
+                work,
+                status="lookbook_failed",
+                progress="已取消",
+                error="用户取消了定妆生成（已发出的请求可能仍计费）",
+            )
+            db.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("prepare lookbook failed id=%s", work_id)
+        work = db.get(Work, work_id)
+        if work:
+            _touch(work, status="lookbook_failed", progress="", error=str(exc))
+            db.commit()
+    finally:
+        clear_cancel(work_id)
+        db.close()
+
+
+async def run_regen_lookbook(work_id: int) -> None:
+    """仅重画定妆图，保留已有分镜文案。"""
+    db = SessionLocal()
+    try:
+        work = db.get(Work, work_id)
+        if not work:
+            return
+        _ensure_not_cancelled(work_id)
+        characters = (work.characters or "").strip()
+        if not characters:
+            raise image_gen.ImageGenError("缺少人物定妆描述，请先通过故事并拆分镜")
+        _touch(work, status="lookbook_generating", progress="正在重画定妆图…", error="")
+        db.commit()
+        _ensure_not_cancelled(work_id)
+        # 去掉旧定妆文件，避免确认页仍闪旧图
+        old = lookbook_raw_path(work_id)
+        if old.exists():
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        await _generate_lookbook(work_id, characters)
+        _ensure_not_cancelled(work_id)
+        work = db.get(Work, work_id)
+        if not work:
+            return
+        _touch(
+            work,
+            status="lookbook_ready",
+            progress="定妆图已更新，请确认后再出分镜",
+            error="",
+        )
+        db.commit()
+    except JobCancelled:
+        work = db.get(Work, work_id)
+        if work:
+            _touch(
+                work,
+                status="lookbook_failed",
+                progress="已取消重画定妆",
+                error="用户取消了定妆重画（进行中请求可能仍计费）",
+            )
+            db.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("regen lookbook failed id=%s", work_id)
+        work = db.get(Work, work_id)
+        if work:
+            _touch(work, status="lookbook_failed", progress="", error=str(exc))
+            db.commit()
+    finally:
+        clear_cancel(work_id)
+        db.close()
+
+
+async def run_render_card_images(work_id: int) -> None:
+    """定妆已确认：按定妆 + 滑动窗口参考逐张/组图出分镜。"""
+    db = SessionLocal()
+    try:
+        work = db.get(Work, work_id)
+        if not work:
+            return
+        _ensure_not_cancelled(work_id)
+        cards = work.get_cards()
+        if not cards:
+            raise image_gen.ImageGenError("没有分镜，无法出图")
+        if not lookbook_raw_path(work_id).exists():
+            raise image_gen.ImageGenError("缺少定妆图，请先生成并确认定妆")
+
+        # 保留定妆，清掉旧分镜成片再画
+        _clear_card_image_files(work_id, keep_lookbook=True)
+        for c in cards:
+            if isinstance(c, dict):
+                c["status"] = "pending"
+                c.pop("error", None)
+                c.pop("image_path", None)
+                c.pop("composed_path", None)
+                c.pop("image_url", None)
+        work.set_cards(cards)
+
         settings = get_settings()
         mode = (settings.image_mode or "sequential").strip().lower()
         use_seq = (
-            with_images
-            and image_gen.uses_wan27()
+            image_gen.uses_wan27()
             and mode != "single"
             and bool(settings.image_api_key())
             and settings.supports_sequential_images()
         )
         _touch(
             work,
-            progress=f"已拆 {len(cards)} 镜"
-            + _outpaint_progress_suffix(with_images=with_images, use_seq=use_seq),
+            status="cards_generating",
+            progress=f"定妆已确认，开始出图（{len(cards)} 镜）"
+            + _outpaint_progress_suffix(with_images=True, use_seq=use_seq),
+            error="",
         )
         db.commit()
 
-        if with_images:
-            await _render_all_cards(db, work_id)
-        else:
-            work = db.get(Work, work_id)
-            if work:
-                _touch(work, status="cards_ready", progress="分镜文案已就绪（未出图）")
-                db.commit()
+        await _render_all_cards(db, work_id)
     except JobCancelled:
-        logger.info("generate cards cancelled id=%s", work_id)
+        logger.info("render card images cancelled id=%s", work_id)
         work = db.get(Work, work_id)
         if work:
             cards = work.get_cards()
@@ -190,7 +398,7 @@ async def run_generate_cards(work_id: int, *, with_images: bool = True) -> None:
                 )
             db.commit()
     except Exception as exc:  # noqa: BLE001
-        logger.exception("generate cards failed id=%s", work_id)
+        logger.exception("render card images failed id=%s", work_id)
         work = db.get(Work, work_id)
         if work:
             _touch(work, status="cards_failed", progress="", error=str(exc))
@@ -217,7 +425,13 @@ async def _finalize_card_file(
     return card
 
 
-async def _render_one_card(work_id: int, card: dict, *, characters: str = "") -> dict:
+async def _render_one_card(
+    work_id: int,
+    card: dict,
+    *,
+    characters: str = "",
+    all_cards: list[dict] | None = None,
+) -> dict:
     settings = get_settings()
     idx = int(card["index"])
     cdir = cards_dir(work_id)
@@ -228,9 +442,8 @@ async def _render_one_card(work_id: int, card: dict, *, characters: str = "") ->
     mood = str(card.get("mood") or "")
     composition = str(card.get("composition") or "")
     final_override = str(card.get("final_prompt") or "").strip() or None
-    # 重画非首卡时用第 1 张 raw 作定妆参考
-    ref1 = cards_dir(work_id) / "01_raw.png"
-    refs = [ref1] if idx != 1 and ref1.exists() else []
+    # 定妆常驻 + 本镜之前最近成功卡（滑动窗口，≤9）
+    refs = collect_ref_paths(work_id, all_cards or [card], for_index=idx)
 
     key = settings.image_api_key()
     try:
@@ -282,7 +495,9 @@ async def _render_all_cards(db: Session, work_id: int) -> None:
             return
         _touch(work, progress=f"逐张出图 {i + 1}/{total}…")
         db.commit()
-        cards[i] = await _render_one_card(work_id, card, characters=characters)
+        cards[i] = await _render_one_card(
+            work_id, card, characters=characters, all_cards=cards
+        )
         work = db.get(Work, work_id)
         if not work:
             return
@@ -298,52 +513,39 @@ async def _render_sequential_batches(
     cards: list[dict],
     characters: str,
 ) -> None:
+    """百炼组图：定妆图已存在时整组批次出图；否则退化为逐张（带滑动窗口参考）。"""
     settings = get_settings()
     batch_size = max(1, min(12, int(settings.sequential_batch_size or 12)))
     total = len(cards)
     cdir = cards_dir(work_id)
+    lookbook = lookbook_raw_path(work_id)
 
-    # 先出第 1 张定妆参考，后续所有批次都带参考图
-    if cards:
-        _ensure_not_cancelled(work_id)
-        lookbook = cdir / "01_raw.png"
-        if not lookbook.exists() or cards[0].get("status") != "ready":
+    if not lookbook.exists():
+        # 无定妆则逐张（collect_ref_paths 仍会尽量用已就绪卡）
+        for i in range(total):
+            _ensure_not_cancelled(work_id)
             work = db.get(Work, work_id)
             if work:
-                _touch(work, progress=f"定妆出图 1/{total}…")
+                _touch(work, progress=f"无定妆，逐张出图 {i + 1}/{total}…")
                 db.commit()
-            cards[0] = await _render_one_card(work_id, cards[0], characters=characters)
+            cards[i] = await _render_one_card(
+                work_id, cards[i], characters=characters, all_cards=cards
+            )
             work = db.get(Work, work_id)
             if work:
                 work.set_cards(cards)
                 db.commit()
-        if not lookbook.exists():
-            # 定妆失败则退化为逐张（仍尽量用已有参考）
-            for i in range(1, total):
-                _ensure_not_cancelled(work_id)
-                work = db.get(Work, work_id)
-                if work:
-                    _touch(work, progress=f"定妆失败，逐张出图 {i + 1}/{total}…")
-                    db.commit()
-                cards[i] = await _render_one_card(work_id, cards[i], characters=characters)
-                work = db.get(Work, work_id)
-                if work:
-                    work.set_cards(cards)
-                    db.commit()
-            await _finish_cards_status(db, work_id, cards)
-            return
+        await _finish_cards_status(db, work_id, cards)
+        return
 
-    # 从第 2 张起组图；每批都带定妆参考
-    rest = cards[1:]
-    for start in range(0, len(rest), batch_size):
+    for start in range(0, total, batch_size):
         _ensure_not_cancelled(work_id)
-        batch = rest[start : start + batch_size]
+        batch = cards[start : start + batch_size]
         work = db.get(Work, work_id)
         if not work:
             return
-        abs_start = start + 1  # 全局下标（跳过第 1 张）
-        end = abs_start + len(batch)
-        _touch(work, progress=f"组图出图 {abs_start + 1}-{end}/{total}…")
+        end = start + len(batch)
+        _touch(work, progress=f"组图出图 {start + 1}-{end}/{total}…")
         db.commit()
 
         scenes = [
@@ -351,7 +553,8 @@ async def _render_sequential_batches(
             for c in batch
         ]
         dests = [cdir / f"{int(c['index']):02d}_raw.png" for c in batch]
-        refs = _ref_paths(work_id, cards)
+        # 批次共享参考：定妆 + 批次开始前已就绪卡
+        refs = collect_ref_paths(work_id, cards, for_index=int(batch[0]["index"]))
 
         try:
             saved = await image_gen.generate_sequential_images(
@@ -363,21 +566,19 @@ async def _render_sequential_batches(
             saved_set = {p.resolve() for p in saved}
             for i, card in enumerate(batch):
                 dest = dests[i]
-                global_i = abs_start + i
+                global_i = start + i
                 if dest.resolve() in saved_set and dest.exists():
                     cards[global_i] = await _finalize_card_file(work_id, card, dest)
                 else:
-                    # 仅补缺失卡，不重画已成功落盘的
                     cards[global_i] = await _render_one_card(
-                        work_id, card, characters=characters
+                        work_id, card, characters=characters, all_cards=cards
                     )
         except Exception as exc:  # noqa: BLE001
-            logger.exception("sequential batch failed work=%s start=%s", work_id, abs_start)
+            logger.exception("sequential batch failed work=%s start=%s", work_id, start)
             for i, card in enumerate(batch):
-                global_i = abs_start + i
+                global_i = start + i
                 dest = dests[i]
                 if dest.exists() and dest.stat().st_size > 0:
-                    # 已扣费且已落盘：只压字，绝不重生成
                     try:
                         cards[global_i] = await _finalize_card_file(work_id, card, dest)
                         continue
@@ -391,7 +592,7 @@ async def _render_sequential_batches(
                     )
                     db.commit()
                 cards[global_i] = await _render_one_card(
-                    work_id, card, characters=characters
+                    work_id, card, characters=characters, all_cards=cards
                 )
 
         work = db.get(Work, work_id)
@@ -448,7 +649,10 @@ async def run_regen_card(work_id: int, index: int, resume_status: str | None = N
         db.commit()
         _ensure_not_cancelled(work_id)
         updated = await _render_one_card(
-            work_id, target, characters=work.characters or ""
+            work_id,
+            target,
+            characters=work.characters or "",
+            all_cards=cards,
         )
         work = db.get(Work, work_id)
         if not work:

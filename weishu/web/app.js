@@ -124,6 +124,9 @@
       story_ready: "待审故事",
       story_failed: "故事失败",
       story_approved: "故事已通过",
+      lookbook_generating: "定妆出图中",
+      lookbook_ready: "待审定妆",
+      lookbook_failed: "定妆失败",
       cards_generating: "分镜出图中",
       cards_ready: "待审图文",
       cards_failed: "图文失败",
@@ -135,7 +138,11 @@
   }
 
   function busyStatus(s) {
-    return s === "story_generating" || s === "cards_generating";
+    return (
+      s === "story_generating" ||
+      s === "lookbook_generating" ||
+      s === "cards_generating"
+    );
   }
 
   /** 与后端 cards_util 对齐：只有 status===ready 算就绪 */
@@ -236,7 +243,7 @@
       items.forEach((w) => {
         const li = document.createElement("li");
         li.dataset.id = String(w.id);
-        const needs = ["story_ready", "cards_ready"].includes(w.status);
+        const needs = ["story_ready", "lookbook_ready", "cards_ready"].includes(w.status);
         const running = busyStatus(w.status);
         if (needs) li.classList.add("needs");
         if (running) li.classList.add("running");
@@ -279,9 +286,15 @@
     } else if (s === "draft") {
       setRunBadge("idle", "草稿", progress || "可重新生成故事");
     } else if (s === "story_ready") {
-      setRunBadge("needs", "1 件事在等你", "审故事：通过后才会分镜出图");
+      setRunBadge("needs", "1 件事在等你", "审故事：通过后先出定妆图");
     } else if (s === "story_failed") {
       setRunBadge("failed", "故事失败", w.error_message || "可打回或重写");
+    } else if (s === "lookbook_generating") {
+      setRunBadge("running", "正在生成定妆图", progress || "全员人物设定图");
+    } else if (s === "lookbook_ready") {
+      setRunBadge("needs", "1 件事在等你", "审定妆：确认人物外观后再出分镜");
+    } else if (s === "lookbook_failed") {
+      setRunBadge("failed", "定妆失败", w.error_message || "可重画定妆或打回故事");
     } else if (s === "cards_generating" || s === "story_approved") {
       const cards = w.cards || [];
       const ready = cards.filter(cardReady).length;
@@ -390,6 +403,9 @@
       [
         "story_ready",
         "story_approved",
+        "lookbook_generating",
+        "lookbook_ready",
+        "lookbook_failed",
         "cards_generating",
         "cards_ready",
         "cards_failed",
@@ -403,13 +419,13 @@
       const approval = needApprove
         ? `<div class="approval">
             <h4>待你确认</h4>
-            <p><strong>要做什么</strong>：通过后进入分镜出图（会消耗生图额度）。<br/>
+            <p><strong>要做什么</strong>：通过后先生成全员定妆图（再确认定妆才出分镜）。<br/>
             <strong>影响</strong>：确认标题、正文与话题是否可发。<br/>
             <strong>凭什么</strong>：下方完整故事正文。</p>
             <div class="actions">
               <button type="button" class="danger" data-act="reject-story">打回重写</button>
               <button type="button" class="ghost" data-act="regen-story">仅重写故事</button>
-              <button type="button" class="primary" data-act="approve-story">通过并分镜出图</button>
+              <button type="button" class="primary" data-act="approve-story">通过并生成定妆</button>
             </div>
           </div>`
         : "";
@@ -423,9 +439,64 @@
           bodyHtml: `<div class="story-block"><h3>${escapeHtml(w.title || "")}</h3><pre>${escapeHtml(
             w.story || ""
           )}</pre><div class="topics">${topics}</div></div>${approval}`,
-          open: needApprove || ["story_approved", "cards_generating"].includes(s),
+          open:
+            needApprove ||
+            ["story_approved", "lookbook_generating", "lookbook_ready", "lookbook_failed"].includes(
+              s
+            ),
         })
       );
+    }
+
+    if (s === "lookbook_generating") {
+      root.appendChild(
+        stepEl({
+          kind: "auto",
+          icon: "…",
+          label: "定妆出图中",
+          meta: "全员设定",
+          result: w.progress_message || "正在生成角色定妆图…",
+        })
+      );
+    }
+
+    if (["lookbook_ready", "lookbook_failed"].includes(s) || (w.lookbook_url && cards.length)) {
+      const needLookbook = s === "lookbook_ready" || s === "lookbook_failed";
+      if (needLookbook || w.lookbook_url) {
+        const lbSrc = w.lookbook_url ? imgUrl(w.lookbook_url, w) : "";
+        const img = lbSrc
+          ? `<img class="lookbook-img" src="${lbSrc}" alt="定妆图" />`
+          : `<div class="ph">定妆图缺失</div>`;
+        const chars = escapeHtml(w.characters || "（无定妆文案）");
+        const approval = needLookbook
+          ? `<div class="approval">
+              <h4>${s === "lookbook_failed" ? "定妆失败 · 可重试" : "定妆待审"}</h4>
+              <p><strong>要做什么</strong>：确认全员人物五官/发型/服装是否可用。<br/>
+              <strong>影响</strong>：确认后按此定妆 + 滑动窗口参考出全部分镜。<br/>
+              <strong>凭什么</strong>：上方定妆图与人物设定文案。</p>
+              <div class="actions">
+                <button type="button" class="ghost" data-act="regen-lookbook">重画定妆</button>
+                <button type="button" class="danger" data-act="reject-story">打回故事</button>
+                <button type="button" class="primary" data-act="approve-lookbook" ${
+                  w.lookbook_url ? "" : "disabled"
+                }>确认定妆，开始出图</button>
+              </div>
+            </div>`
+          : "";
+        if (needLookbook) {
+          root.appendChild(
+            stepEl({
+              kind: s === "lookbook_failed" ? "failed" : "needs",
+              icon: s === "lookbook_failed" ? "!" : "?",
+              label: s === "lookbook_failed" ? "定妆失败" : "定妆待审",
+              meta: needLookbook ? "等你" : statusLabel(s),
+              result: w.progress_message || "",
+              bodyHtml: `<div class="lookbook-block">${img}<pre class="lookbook-chars">${chars}</pre></div>${approval}`,
+              open: true,
+            })
+          );
+        }
+      }
     }
 
     if (["cards_generating", "story_approved"].includes(s)) {
@@ -435,7 +506,7 @@
           icon: "…",
           label: "分镜出图中",
           meta: `${ready}/${cards.length || "…"}`,
-          result: w.progress_message || "出图中（逐张或组图）+ 本地压旁白",
+          result: w.progress_message || "按定妆参考逐张出图 + 本地压旁白",
         })
       );
     }
@@ -522,10 +593,6 @@
     }
 
     bindStreamActions(root);
-    const scroller = $("stream-scroll");
-    if (scrollStream !== false) {
-      scroller.scrollTop = scroller.scrollHeight;
-    }
   }
 
   function bindStreamActions(root) {
@@ -550,18 +617,24 @@
             if (hasCards) {
               if (
                 !confirm(
-                  `已有 ${hasCards} 张分镜/出图。再次通过将整组重分镜并覆盖旧图，且消耗额度。确定继续？`
+                  `已有 ${hasCards} 张分镜/定妆/出图。再次通过将整组重分镜并覆盖，且消耗额度。确定继续？`
                 )
               ) {
                 return;
               }
               force = "&force=1";
-            } else if (!confirm("通过后将分镜出图，会消耗生图额度。确定？")) {
+            } else if (!confirm("通过后将生成定妆图（确认定妆后再出分镜），会消耗额度。确定？")) {
               return;
             }
             await api(`/api/works/${currentId}/story/approve?with_images=true${force}`, {
               method: "POST",
             });
+          } else if (act === "approve-lookbook") {
+            if (!confirm("确认定妆无误，开始按定妆参考出全部分镜？会消耗生图额度。")) return;
+            await api(`/api/works/${currentId}/lookbook/approve`, { method: "POST" });
+          } else if (act === "regen-lookbook") {
+            if (!confirm("重画定妆图？不会立刻重出分镜，确认新定妆后再出图。")) return;
+            await api(`/api/works/${currentId}/lookbook/regen`, { method: "POST" });
           } else if (act === "reject-story") {
             const reason = prompt("打回原因（可空）") || "";
             await api(`/api/works/${currentId}/story/reject`, {
@@ -595,7 +668,12 @@
             await api(`/api/works/${currentId}/cards/recompose`, { method: "POST" });
             alert("旁白已重新压到图片上");
           } else if (act === "regen-cards") {
-            if (!confirm("整组重新分镜出图？将覆盖现有分镜与图片，并消耗额度。")) return;
+            if (
+              !confirm(
+                "整组重新拆分镜并生成定妆？将覆盖现有分镜与图片，确认新定妆后才会再出分镜。"
+              )
+            )
+              return;
             await api(`/api/works/${currentId}/cards/generate?with_images=true`, { method: "POST" });
           } else if (act === "prompt") {
             await openPromptDialog(index);
@@ -707,8 +785,9 @@
     syncRunForWork(w);
     renderStream(w);
     renderAside(w);
-    if (scrollStream === false) {
-      /* keep scroll */
+    if (scrollStream !== false) {
+      const scroller = $("stream-scroll");
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
     }
   }
 

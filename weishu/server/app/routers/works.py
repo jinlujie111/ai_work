@@ -14,11 +14,14 @@ from ..schemas import CreateWorkBody, RejectBody, UpdateCardPromptBody, WorkList
 from ..cards_util import count_failed, count_ready
 from ..job_control import claim_work_status, clear_cancel, maybe_recover_stale, request_cancel
 from ..service import (
+    lookbook_raw_path,
     prepare_publish,
     recompose_captions,
     run_generate_cards,
     run_generate_story,
     run_regen_card,
+    run_regen_lookbook,
+    run_render_card_images,
 )
 
 router = APIRouter(prefix="/api/works", tags=["works"], dependencies=[Depends(require_token)])
@@ -70,7 +73,7 @@ async def regen_story(
     db: Session = Depends(get_db),
 ) -> WorkOut:
     work = _get_work(db, work_id)
-    if work.status in {"story_generating", "cards_generating"}:
+    if work.status in {"story_generating", "lookbook_generating", "cards_generating"}:
         raise HTTPException(400, "正在生成中，请稍候")
     from_status = work.status
     if not claim_work_status(
@@ -95,12 +98,15 @@ async def approve_story(
     with_images: bool = True,
     force: bool = False,
 ) -> WorkOut:
+    """通过故事 → 拆分镜并生成定妆图（lookbook_ready），不出分镜成片。"""
     work = _get_work(db, work_id)
-    if work.status in {"story_generating", "cards_generating"}:
+    if work.status in {"story_generating", "lookbook_generating", "cards_generating"}:
         raise HTTPException(400, "正在生成中，请稍候再审")
     if work.status not in {
         "story_ready",
         "story_failed",
+        "lookbook_ready",
+        "lookbook_failed",
         "cards_failed",
         "cards_ready",
         "publish_ready",
@@ -112,15 +118,16 @@ async def approve_story(
     if existing and not force:
         raise HTTPException(
             409,
-            "已有分镜/出图结果。再次通过将整组重分镜并覆盖旧图；请确认后带 force=1 重试",
+            "已有分镜/定妆/出图结果。再次通过将整组重分镜并覆盖；请确认后带 force=1 重试",
         )
     from_status = work.status
+    next_status = "lookbook_generating" if with_images else "cards_generating"
     if not claim_work_status(
         db,
         work.id,
         from_status=from_status,
-        to_status="cards_generating",
-        progress="故事已通过，正在分镜…",
+        to_status=next_status,
+        progress="故事已通过，正在拆分镜并生成定妆…" if with_images else "故事已通过，正在拆分镜…",
     ):
         raise HTTPException(409, "状态已变化，请刷新后重试")
     clear_cancel(work.id)
@@ -129,11 +136,83 @@ async def approve_story(
     return WorkOut.from_orm_work(work)
 
 
+@router.post("/{work_id}/lookbook/approve", response_model=WorkOut)
+async def approve_lookbook(
+    work_id: int,
+    bg: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> WorkOut:
+    """确认定妆图 → 按定妆 + 滑动窗口参考出全部分镜。"""
+    work = _get_work(db, work_id)
+    if work.status in {"story_generating", "lookbook_generating", "cards_generating"}:
+        raise HTTPException(400, "正在生成中，请稍候")
+    if work.status not in {"lookbook_ready", "lookbook_failed", "cards_ready", "cards_failed"}:
+        raise HTTPException(400, f"当前状态不可确认定妆: {work.status}")
+    if not lookbook_raw_path(work.id).exists():
+        raise HTTPException(400, "定妆图不存在，请先重画定妆")
+    if not work.get_cards():
+        raise HTTPException(400, "没有分镜，请先通过故事")
+    from_status = work.status
+    if not claim_work_status(
+        db,
+        work.id,
+        from_status=from_status,
+        to_status="cards_generating",
+        progress="定妆已确认，开始分镜出图…",
+    ):
+        raise HTTPException(409, "状态已变化，请刷新后重试")
+    clear_cancel(work.id)
+    bg.add_task(run_render_card_images, work.id)
+    db.refresh(work)
+    return WorkOut.from_orm_work(work)
+
+
+@router.post("/{work_id}/lookbook/regen", response_model=WorkOut)
+async def regen_lookbook(
+    work_id: int,
+    bg: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> WorkOut:
+    """仅重画定妆图。"""
+    work = _get_work(db, work_id)
+    if work.status in {"story_generating", "lookbook_generating", "cards_generating"}:
+        raise HTTPException(400, "正在生成中，请稍候")
+    if work.status not in {
+        "lookbook_ready",
+        "lookbook_failed",
+        "cards_ready",
+        "cards_failed",
+        "publish_ready",
+    }:
+        raise HTTPException(400, f"当前状态不可重画定妆: {work.status}")
+    if not (work.characters or "").strip():
+        raise HTTPException(400, "缺少人物定妆描述")
+    from_status = work.status
+    if not claim_work_status(
+        db,
+        work.id,
+        from_status=from_status,
+        to_status="lookbook_generating",
+        progress="正在重画定妆图…",
+    ):
+        raise HTTPException(409, "状态已变化，请刷新后重试")
+    clear_cancel(work.id)
+    bg.add_task(run_regen_lookbook, work.id)
+    db.refresh(work)
+    return WorkOut.from_orm_work(work)
+
+
 @router.post("/{work_id}/cancel", response_model=WorkOut)
 def cancel_work(work_id: int, db: Session = Depends(get_db)) -> WorkOut:
     """请求取消进行中的后台任务（不保证已发出的上游 API 不计费）。"""
     work = _get_work(db, work_id)
-    if work.status not in {"story_generating", "cards_generating", "draft", "story_approved"}:
+    if work.status not in {
+        "story_generating",
+        "lookbook_generating",
+        "cards_generating",
+        "draft",
+        "story_approved",
+    }:
         raise HTTPException(400, f"当前状态无需取消: {work.status}")
     request_cancel(work.id)
     work.progress_message = "正在取消…（服务端将在下一检查点停止）"
@@ -151,9 +230,17 @@ async def reject_story(
     db: Session = Depends(get_db),
 ) -> WorkOut:
     work = _get_work(db, work_id)
-    if work.status in {"story_generating", "cards_generating"}:
+    if work.status in {"story_generating", "lookbook_generating", "cards_generating"}:
         raise HTTPException(400, "正在生成中，请先取消或稍候再打回")
-    if work.status not in {"story_ready", "story_failed", "cards_ready", "cards_failed", "publish_ready"}:
+    if work.status not in {
+        "story_ready",
+        "story_failed",
+        "lookbook_ready",
+        "lookbook_failed",
+        "cards_ready",
+        "cards_failed",
+        "publish_ready",
+    }:
         raise HTTPException(400, f"当前状态不可打回: {work.status}")
     from_status = work.status
     if not claim_work_status(
@@ -178,18 +265,20 @@ async def generate_cards(
     db: Session = Depends(get_db),
     with_images: bool = True,
 ) -> WorkOut:
+    """整组重来：重新拆分镜并生成定妆（需再次确认定妆后才出分镜）。"""
     work = _get_work(db, work_id)
-    if work.status in {"story_generating", "cards_generating"}:
+    if work.status in {"story_generating", "lookbook_generating", "cards_generating"}:
         raise HTTPException(400, "正在生成中")
     if not work.story.strip():
         raise HTTPException(400, "请先有故事")
     from_status = work.status
+    next_status = "lookbook_generating" if with_images else "cards_generating"
     if not claim_work_status(
         db,
         work.id,
         from_status=from_status,
-        to_status="cards_generating",
-        progress="重新分镜出图…",
+        to_status=next_status,
+        progress="重新拆分镜并生成定妆…" if with_images else "重新拆分镜…",
     ):
         raise HTTPException(409, "状态已变化，请刷新后重试")
     clear_cancel(work.id)
@@ -230,7 +319,7 @@ def update_card_prompt(
     db: Session = Depends(get_db),
 ) -> WorkOut:
     work = _get_work(db, work_id)
-    if work.status == "cards_generating":
+    if work.status in {"lookbook_generating", "cards_generating"}:
         raise HTTPException(400, "整组出图中，请稍候再改提示词")
     cards = work.get_cards()
     found = False
@@ -272,7 +361,7 @@ async def regen_card(
     db: Session = Depends(get_db),
 ) -> WorkOut:
     work = _get_work(db, work_id)
-    if work.status == "cards_generating":
+    if work.status in {"lookbook_generating", "cards_generating"}:
         raise HTTPException(400, "整组出图中，请稍候")
     if work.status not in {"cards_ready", "cards_failed", "publish_ready", "done"}:
         raise HTTPException(400, f"当前状态不可单卡重画: {work.status}")
@@ -299,7 +388,7 @@ async def regen_card(
 def recompose_cards(work_id: int, db: Session = Depends(get_db)) -> WorkOut:
     """仅重压旁白到图片上（不重跑生图）。用于字体缺失修复后批量补字。"""
     work = _get_work(db, work_id)
-    if work.status == "cards_generating":
+    if work.status in {"lookbook_generating", "cards_generating"}:
         raise HTTPException(400, "整组出图中，请稍候")
     try:
         work = recompose_captions(db, work)

@@ -30,9 +30,9 @@
 
 ## 状态机
 
-`draft` → `story_generating` → `story_ready` → `story_approved` → `cards_generating` → `cards_ready` → `publish_ready` → `done`
+`draft` → `story_generating` → `story_ready` → `story_approved` → `lookbook_generating` → `lookbook_ready` → `cards_generating` → `cards_ready` → `publish_ready` → `done`
 
-失败态：`story_failed` / `cards_failed`。
+失败态：`story_failed` / `lookbook_failed` / `cards_failed`。定妆确认前不出分镜成片；出图时定妆图常驻参考，并带最近成功卡滑动窗口（最多 9 张）。
 
 ## 变现关系
 
