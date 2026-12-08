@@ -387,7 +387,7 @@
           icon: "…",
           label: "分镜出图中",
           meta: `${ready}/${cards.length || "…"}`,
-          result: w.progress_message || "万相生图 + 本地压旁白",
+          result: w.progress_message || "出图中（逐张或组图）+ 本地压旁白",
         })
       );
     }
@@ -488,7 +488,23 @@
         const index = Number(btn.getAttribute("data-index") || 0);
         try {
           if (act === "approve-story") {
-            await api(`/api/works/${currentId}/story/approve?with_images=true`, { method: "POST" });
+            const hasCards = (currentWork && currentWork.cards && currentWork.cards.length) || 0;
+            let force = "";
+            if (hasCards) {
+              if (
+                !confirm(
+                  `已有 ${hasCards} 张分镜/出图。再次通过将整组重分镜并覆盖旧图，且消耗额度。确定继续？`
+                )
+              ) {
+                return;
+              }
+              force = "&force=1";
+            } else if (!confirm("通过后将分镜出图，会消耗生图额度。确定？")) {
+              return;
+            }
+            await api(`/api/works/${currentId}/story/approve?with_images=true${force}`, {
+              method: "POST",
+            });
           } else if (act === "reject-story") {
             const reason = prompt("打回原因（可空）") || "";
             await api(`/api/works/${currentId}/story/reject`, {
@@ -498,12 +514,31 @@
           } else if (act === "regen-story") {
             await api(`/api/works/${currentId}/story/regen`, { method: "POST" });
           } else if (act === "approve-cards") {
-            await api(`/api/works/${currentId}/cards/approve`, { method: "POST" });
+            const cards = (currentWork && currentWork.cards) || [];
+            const ready = cards.filter((c) => c.image_url || c.status === "ready").length;
+            const failed = cards.filter((c) => c.status === "failed").length;
+            let force = "";
+            if (failed || ready < cards.length) {
+              if (
+                !confirm(
+                  `就绪 ${ready}/${cards.length}，失败 ${failed}。仍只用现有成片打发布包？`
+                )
+              ) {
+                return;
+              }
+              force = "?force=1";
+            }
+            const packed = await api(`/api/works/${currentId}/cards/approve${force}`, {
+              method: "POST",
+            });
+            if (packed && packed.progress_message && packed.progress_message.includes("不完整")) {
+              alert(packed.progress_message);
+            }
           } else if (act === "recompose") {
             await api(`/api/works/${currentId}/cards/recompose`, { method: "POST" });
             alert("旁白已重新压到图片上");
           } else if (act === "regen-cards") {
-            if (!confirm("整组重新分镜出图？")) return;
+            if (!confirm("整组重新分镜出图？将覆盖现有分镜与图片，并消耗额度。")) return;
             await api(`/api/works/${currentId}/cards/generate?with_images=true`, { method: "POST" });
           } else if (act === "prompt") {
             await openPromptDialog(index);
@@ -663,6 +698,99 @@
     return [body, topics].filter(Boolean).join("\n\n");
   }
 
+  let albumSheet = {
+    plat: "toutiao",
+    items: [],
+    index: 0,
+    objectUrls: [],
+  };
+
+  function isMobileLike() {
+    return (
+      /Android|iPhone|iPad|iPod|Mobile|MIUI|XiaoMi|Redmi/i.test(navigator.userAgent || "") ||
+      (navigator.maxTouchPoints > 0 && window.matchMedia("(max-width: 900px)").matches)
+    );
+  }
+
+  function closeAlbumSheet() {
+    const sheet = $("album-sheet");
+    if (!sheet) return;
+    sheet.classList.add("hidden");
+    sheet.hidden = true;
+    (albumSheet.objectUrls || []).forEach((u) => {
+      try {
+        URL.revokeObjectURL(u);
+      } catch (_) {
+        /* ignore */
+      }
+    });
+    albumSheet.objectUrls = [];
+    albumSheet.items = [];
+  }
+
+  function renderAlbumSheet() {
+    const items = albumSheet.items || [];
+    const i = albumSheet.index;
+    const img = $("album-sheet-img");
+    const badge = $("album-sheet-badge");
+    const prev = $("album-sheet-prev");
+    const next = $("album-sheet-next");
+    if (!items.length || !img) return;
+    const cur = items[i];
+    img.src = cur.src;
+    img.alt = `第 ${cur.index} 张，长按保存到相册`;
+    if (badge) badge.textContent = `${i + 1}/${items.length} · 第${cur.index}张`;
+    if (prev) prev.disabled = i <= 0;
+    if (next) {
+      next.textContent = i >= items.length - 1 ? "完成" : "下一张";
+      next.disabled = false;
+    }
+    const tip = $("album-sheet-tip");
+    if (tip) {
+      tip.textContent =
+        "小米：长按大图 →「保存图片」或「添加到相册」。存完点「下一张」，按 01→末张顺序保存。";
+    }
+  }
+
+  async function openAlbumSheet(files, hintPlat) {
+    closeAlbumSheet();
+    const items = [];
+    const objectUrls = [];
+    for (const f of files) {
+      const src = URL.createObjectURL(f);
+      objectUrls.push(src);
+      const m = String(f.name || "").match(/^(\d+)/);
+      items.push({
+        src,
+        file: f,
+        index: m ? Number(m[1]) : items.length + 1,
+      });
+    }
+    albumSheet = { plat: hintPlat || "toutiao", items, index: 0, objectUrls };
+    const sheet = $("album-sheet");
+    sheet.hidden = false;
+    sheet.classList.remove("hidden");
+    renderAlbumSheet();
+  }
+
+  async function shareOneFile(file) {
+    if (!file) return false;
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: file.name,
+          text: "保存到相册后按序号上传",
+        });
+        return true;
+      }
+    } catch (e) {
+      if (e && e.name === "AbortError") return false;
+      throw e;
+    }
+    return false;
+  }
+
   async function shareImagesFlow(hintPlat) {
     if (!currentWork) return;
     try {
@@ -679,22 +807,52 @@
         alert(
           withComposed
             ? "成片下载失败，请刷新后重试"
-            : "还没有可分享的成片。请先出图完成，再点「补压旁白」或保存图片。"
+            : "还没有可分享的成片。请先出图完成，再点「补压旁白」或存到相册。"
         );
         return;
       }
+
       const shareText =
         hintPlat === "douyin"
           ? "按序号保存到相册后，打开抖音发图文上传"
           : "按序号保存到相册后，打开今日头条发微头条上传";
-      if (navigator.canShare && navigator.canShare({ files })) {
-        await navigator.share({
-          files,
-          title: currentWork.title || "微述图集",
-          text: shareText,
-        });
-        markPubStep(hintPlat === "douyin" ? "douyin" : "toutiao", "images");
+
+      // 手机（含小米）：优先整组系统分享；失败则逐张长按存相册
+      if (isMobileLike()) {
+        try {
+          if (navigator.canShare && navigator.canShare({ files })) {
+            await navigator.share({
+              files,
+              title: currentWork.title || "微述图集",
+              text: shareText,
+            });
+            markPubStep(hintPlat === "douyin" ? "douyin" : "toutiao", "images");
+            return;
+          }
+        } catch (e) {
+          if (!(e && e.name === "AbortError")) {
+            console.warn("share files failed, fallback album sheet", e);
+          } else {
+            return;
+          }
+        }
+        await openAlbumSheet(files, hintPlat);
         return;
+      }
+
+      // 桌面：尝试分享，否则触发下载
+      try {
+        if (navigator.canShare && navigator.canShare({ files })) {
+          await navigator.share({
+            files,
+            title: currentWork.title || "微述图集",
+            text: shareText,
+          });
+          markPubStep(hintPlat === "douyin" ? "douyin" : "toutiao", "images");
+          return;
+        }
+      } catch (_) {
+        /* fall through */
       }
       for (const f of files) {
         const obj = URL.createObjectURL(f);
@@ -706,7 +864,7 @@
         await new Promise((r) => setTimeout(r, 250));
       }
       markPubStep(hintPlat === "douyin" ? "douyin" : "toutiao", "images");
-      alert("已按顺序触发图片下载。若被拦截，请在下方缩略图逐张保存。");
+      alert("已按顺序下载。小米手机请用「存到手机相册」长按保存到图库。");
     } catch (e) {
       alert(e.message || String(e));
     }
@@ -720,13 +878,23 @@
       .filter((c) => c.image_url)
       .sort((a, b) => Number(a.index) - Number(b.index))
       .forEach((c) => {
-        const a = document.createElement("a");
-        a.href = url(c.image_url);
-        a.target = "_blank";
-        a.rel = "noopener";
-        a.title = `保存 第${c.index}张`;
-        a.innerHTML = `<span class="no">${c.index}</span><img src="${url(c.image_url)}?t=${Date.now()}" alt="card ${c.index}" />`;
-        box.appendChild(a);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "album-thumb";
+        btn.title = `第${c.index}张 · 点开后长按保存到相册`;
+        btn.innerHTML = `<span class="no">${c.index}</span><img src="${url(
+          c.image_url
+        )}?t=${Date.now()}" alt="card ${c.index}" /><span class="album-thumb__hint">长按保存</span>`;
+        btn.onclick = async () => {
+          try {
+            const files = await fetchCardImageFiles([c]);
+            if (!files.length) throw new Error("图片加载失败");
+            await openAlbumSheet(files, "toutiao");
+          } catch (e) {
+            alert(e.message || String(e));
+          }
+        };
+        box.appendChild(btn);
       });
   }
 
@@ -815,11 +983,28 @@
     }
   };
 
-  $("btn-stop").onclick = () => {
+  $("btn-stop").onclick = async () => {
     trackingStopped = true;
     stopPoll();
-    setRunBadge("stopped", "已停止跟踪", "服务端任务仍可能继续；再点左侧作品可恢复查看");
+    setRunBadge("stopped", "正在请求取消…", "将通知服务端在下一检查点停止；已发出的 API 仍可能计费");
     $("btn-stop").disabled = true;
+    if (!currentId) return;
+    try {
+      await api(`/api/works/${currentId}/cancel`, { method: "POST" });
+      setRunBadge(
+        "stopped",
+        "已请求取消",
+        "服务端将尽快停下；已在途的生图/LLM 请求可能仍计费。点左侧作品可继续查看"
+      );
+      await refreshWork(currentId, false);
+      await loadList();
+    } catch (e) {
+      setRunBadge(
+        "stopped",
+        "已停止前端跟踪",
+        (e && e.message) || "取消接口失败；服务端任务可能仍在跑"
+      );
+    }
   };
 
   $("btn-rail-toggle").onclick = () => openDrawer("rail");
@@ -877,6 +1062,49 @@
 
   $("btn-share-images").onclick = () => shareImagesFlow("toutiao");
   $("btn-share-images-dy").onclick = () => shareImagesFlow("douyin");
+
+  if ($("album-sheet-close")) {
+    $("album-sheet-close").onclick = () => closeAlbumSheet();
+  }
+  if ($("album-sheet-done")) {
+    $("album-sheet-done").onclick = () => {
+      markPubStep(albumSheet.plat === "douyin" ? "douyin" : "toutiao", "images");
+      closeAlbumSheet();
+    };
+  }
+  if ($("album-sheet-prev")) {
+    $("album-sheet-prev").onclick = () => {
+      if (albumSheet.index > 0) {
+        albumSheet.index -= 1;
+        renderAlbumSheet();
+      }
+    };
+  }
+  if ($("album-sheet-next")) {
+    $("album-sheet-next").onclick = () => {
+      if (albumSheet.index >= albumSheet.items.length - 1) {
+        markPubStep(albumSheet.plat === "douyin" ? "douyin" : "toutiao", "images");
+        closeAlbumSheet();
+        return;
+      }
+      albumSheet.index += 1;
+      renderAlbumSheet();
+    };
+  }
+  if ($("album-sheet-share")) {
+    $("album-sheet-share").onclick = async () => {
+      const cur = albumSheet.items[albumSheet.index];
+      if (!cur) return;
+      try {
+        const ok = await shareOneFile(cur.file);
+        if (!ok) {
+          alert("当前浏览器不支持系统分享，请直接长按上方大图保存到相册。");
+        }
+      } catch (e) {
+        alert(e.message || "分享失败，请长按图片保存");
+      }
+    };
+  }
 
   document.querySelectorAll('a[href*="mp.toutiao.com"]').forEach((a) => {
     a.addEventListener("click", () => markPubStep("toutiao", "open"));

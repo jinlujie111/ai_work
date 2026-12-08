@@ -200,10 +200,46 @@ async def split_story_to_cards(title: str, story: str) -> tuple[str, list[dict]]
                 "status": "text_ready",
             }
         )
-    if len(cards) < lo:
-        logger.warning("cards below min: got=%s min=%s", len(cards), lo)
     if not cards:
         raise LLMError("未能解析出有效分镜")
+    if len(cards) < lo:
+        # 再要一次足量分镜；仍不足则失败，避免 4 张也当可发布
+        logger.warning("cards below min, retry once: got=%s min=%s", len(cards), lo)
+        data2 = await chat_json(
+            system=SPLIT_SYSTEM,
+            user=(
+                f"上次只拆出 {len(cards)} 张，不合格。必须拆出 {lo}～{hi} 张（优先 12～14）。\n"
+                f"上字下图：caption 短、有钩子、不说教。\n"
+                f"每条 image_prompt 只写场景：谁+动作+地点道具+光线；不要写画风技法。\n"
+                f"标题：{title}\n\n故事：\n{story}"
+            ),
+            purpose="split",
+        )
+        characters = str(data2.get("characters") or characters or "").strip()
+        raw2 = data2.get("cards") or []
+        cards = []
+        if isinstance(raw2, list):
+            for item in raw2[:hi]:
+                if not isinstance(item, dict):
+                    continue
+                caption = str(item.get("caption") or "").strip()
+                prompt = str(item.get("image_prompt") or "").strip()
+                if not caption:
+                    continue
+                scene = prompt or f"与旁白相关的极简生活场景：{caption[:40]}"
+                full_prompt = f"{characters}。{scene}" if characters else scene
+                cards.append(
+                    {
+                        "index": len(cards) + 1,
+                        "caption": caption,
+                        "image_prompt": full_prompt,
+                        "scene_prompt": scene,
+                        "image_url": None,
+                        "status": "text_ready",
+                    }
+                )
+        if len(cards) < lo:
+            raise LLMError(f"分镜数量不足：得到 {len(cards)} 张，至少需要 {lo} 张")
     if not characters:
         characters = str(cards[0].get("image_prompt") or "")[:120]
     cards = await _enrich_thin_scenes(characters, cards)

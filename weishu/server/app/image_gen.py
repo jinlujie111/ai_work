@@ -19,7 +19,7 @@ class ImageGenError(RuntimeError):
 
 
 def uses_wan27(model: str | None = None) -> bool:
-    m = (model or get_settings().wanx_model or "").strip().lower()
+    m = (model or get_settings().resolve_wanx_model() or "").strip().lower()
     return m.startswith("wan2.7") or m.startswith("wan2.6-image")
 
 
@@ -50,18 +50,17 @@ def _write_b64_image(b64: str, dest: Path) -> None:
     dest.write_bytes(base64.b64decode(raw))
 
 
-def _file_to_data_url(path: Path) -> str:
-    """万相参考图不支持透明通道，统一转 JPEG base64。"""
+def _file_to_data_url(path: Path, *, max_side: int = 768, jpeg_quality: int = 72) -> str:
+    """参考图转 JPEG data URL；默认压到较小边长，避免请求体过大。"""
     img = Image.open(path).convert("RGB")
     w, h = img.size
-    max_side = 1536
     if max(w, h) > max_side:
         scale = max_side / float(max(w, h))
         img = img.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
     from io import BytesIO
 
     buf = BytesIO()
-    img.save(buf, format="JPEG", quality=90)
+    img.save(buf, format="JPEG", quality=jpeg_quality, optimize=True)
     b64 = base64.b64encode(buf.getvalue()).decode("ascii")
     return f"data:image/jpeg;base64,{b64}"
 
@@ -210,13 +209,28 @@ async def generate_sequential_images(
         raise ImageGenError(f"组图无图片 URL: {str(data)[:400]}")
 
     saved: list[Path] = []
+    download_errors: list[str] = []
     for i, dest in enumerate(dest_paths):
         if i >= len(urls):
             break
         dest.parent.mkdir(parents=True, exist_ok=True)
-        await _download(urls[i], dest)
-        saved.append(dest)
-        logger.info("sequential image saved %s", dest)
+        try:
+            await _download(urls[i], dest)
+            saved.append(dest)
+            logger.info("sequential image saved %s", dest)
+        except Exception as exc:  # noqa: BLE001
+            # 单张下载失败不拖垮整批；调用方只补缺失卡
+            download_errors.append(f"{dest.name}:{exc}")
+            logger.exception("sequential download failed dest=%s", dest)
+            if dest.exists():
+                try:
+                    dest.unlink()
+                except OSError:
+                    pass
+    if not saved and download_errors:
+        raise ImageGenError(f"组图下载全部失败: {'; '.join(download_errors)[:300]}")
+    if download_errors:
+        logger.warning("sequential partial download failures: %s", download_errors)
     return saved
 
 
@@ -288,20 +302,19 @@ async def generate_image(
         action=action,
         mood=mood,
         composition=composition,
+        ref_image_paths=ref_image_paths,
         final_prompt_override=final_prompt_override,
     )
 
 
 def _media_size() -> str:
-    """wan2.7 在 media 网关更稳的是 1K/2K；像素尺寸保留兼容。"""
+    """优先产品竖图 1080x1350（4:5）；仅配置成 1K/2K/4K 时用档位。"""
     size = resolve_openai_size()
     upper = size.upper()
     if upper in {"1K", "2K", "4K"}:
         return upper
-    # 1080x1350 等竖图：优先 2K，避免部分渠道拒收自定义像素
-    if "x" in size.lower() or "*" in size:
-        return "2K"
-    return size or "2K"
+    # 保持像素尺寸，让成片更接近抖音竖图；拒收时由调用方回退 1080x1350 / 2K
+    return size or "1080x1350"
 
 
 def _extract_media_task_id(data: dict) -> str | None:
@@ -374,11 +387,19 @@ async def _generate_openai_compat(
             full = (
                 f"{full}\n保持与参考图人物五官、服装、发型一致，同一角色连续分镜。"
             )[:4800]
+    size = _media_size()
+    # 竖图产品默认强化 4:5，减少方图被压进下半区的空白
+    if "x" in size.lower():
+        try:
+            w_s, h_s = size.lower().split("x", 1)
+            if int(h_s) > int(w_s) and "4:5" not in full and "竖构图" not in full:
+                full = f"{full}，竖构图4:5"[:4800]
+        except ValueError:
+            pass
 
     base = settings.image_openai_base()
     model = settings.resolve_wanx_model()
     quality = settings.resolve_mao88888_quality()
-    size = _media_size()
     ref_data_urls = [_file_to_data_url(p) for p in (ref_image_paths or []) if p.exists()]
 
     headers = {
@@ -410,10 +431,16 @@ async def _generate_openai_compat(
             params.pop("quality", None)
             media_body = {"model": model, "params": params}
             resp = await client.post(media_url, headers=headers, json=media_body)
-        if resp.status_code >= 400 and size != "2K":
-            params["size"] = "2K"
-            media_body = {"model": model, "params": params}
-            resp = await client.post(media_url, headers=headers, json=media_body)
+        # 像素尺寸被拒时：先试 1080x1350，再退 2K（尽量保住竖图）
+        if resp.status_code >= 400 and "x" in str(params.get("size") or "").lower():
+            if params.get("size") != "1080x1350":
+                params["size"] = "1080x1350"
+                media_body = {"model": model, "params": params}
+                resp = await client.post(media_url, headers=headers, json=media_body)
+            if resp.status_code >= 400:
+                params["size"] = "2K"
+                media_body = {"model": model, "params": params}
+                resp = await client.post(media_url, headers=headers, json=media_body)
 
         if resp.status_code < 400:
             data = resp.json()
@@ -655,6 +682,7 @@ async def _generate_wanx_legacy(
     action: str = "",
     mood: str = "",
     composition: str = "",
+    ref_image_paths: list[Path] | None = None,
     final_prompt_override: str | None = None,
 ) -> Path:
     settings = get_settings()
@@ -667,6 +695,12 @@ async def _generate_wanx_legacy(
         composition=composition,
     )
     full_prompt = (final_prompt_override or packed["final_prompt"]).strip()
+    # 旧 text2image 不接参考图文件：把定妆约束写进 prompt，避免静默丢弃
+    if ref_image_paths and any(p.exists() for p in ref_image_paths):
+        full_prompt = (
+            f"{full_prompt}。必须与已定妆人物五官发型服装一致，同一角色连续分镜，勿换脸换装。"
+        )
+        logger.info("wanx legacy: ref images folded into prompt (no image input API)")
     base = settings.image_dashscope_base()
     create_url = f"{base}/services/aigc/text2image/image-synthesis"
     headers = {

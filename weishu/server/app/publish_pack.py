@@ -62,10 +62,18 @@ def build_publish_zip(work: Work) -> Path:
 
     cards = work.get_cards()
     copied = 0
+    included_indices: list[int] = []
+    missing_indices: list[int] = []
+    failed_indices: list[int] = []
     for card in cards:
+        if not isinstance(card, dict):
+            continue
         idx = int(card.get("index") or 0)
+        if str(card.get("status") or "") == "failed":
+            failed_indices.append(idx)
         src_name = card.get("composed_path") or card.get("image_path")
         if not src_name:
+            missing_indices.append(idx)
             continue
         src = Path(src_name)
         if not src.is_absolute():
@@ -76,11 +84,22 @@ def build_publish_zip(work: Work) -> Path:
             if alt.exists():
                 src = alt
             else:
+                missing_indices.append(idx)
                 continue
         dest = publish / f"{idx:02d}.jpg"
         # 统一转存为 jpg 文件名；若已是 jpg 直接复制字节
         dest.write_bytes(src.read_bytes())
         copied += 1
+        included_indices.append(idx)
+
+    expected = len([c for c in cards if isinstance(c, dict)])
+    warning = ""
+    if missing_indices or failed_indices or copied < expected:
+        warning = (
+            f"发布包仅含 {copied}/{expected} 张。"
+            f"缺失序号={missing_indices or []}；失败序号={failed_indices or []}。"
+            "请单卡重画或补压旁白后再打包。"
+        )
 
     meta = {
         "id": work.id,
@@ -89,6 +108,11 @@ def build_publish_zip(work: Work) -> Path:
         "topics": work.get_topics(),
         "inspiration": work.inspiration,
         "card_count": copied,
+        "card_count_expected": expected,
+        "included_indices": included_indices,
+        "missing_indices": missing_indices,
+        "failed_indices": failed_indices,
+        "warning": warning,
         "ai_disclosure": "本内容含 AI 辅助生成的文案与插画，请按平台要求声明。",
         "caption_join": "\n\n".join(
             str(c.get("caption") or "").strip() for c in cards if c.get("caption")

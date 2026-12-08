@@ -31,14 +31,14 @@ cd d:\code\ai_work\weishu\server
 首次：
 
 1. 复制 `.env.example` → `.env`
-2. 设置 `WEISHU_TOKEN`、LLM Key（MiniMax / DeepSeek / Qwen）
+2. 设置 `WEISHU_USERNAME` / `WEISHU_PASSWORD` / `WEISHU_TOKEN`，以及 LLM Key（MiniMax / DeepSeek / Qwen）
 3. 生图（二选一）  
-   - **mao88888**：`IMAGE_PROVIDER=mao88888` + `MAO88888_API_KEY`（默认 OpenAI 兼容 `/v1/images/generations`，逐张出图）  
+   - **mao88888**：`IMAGE_PROVIDER=mao88888` + `MAO88888_API_KEY`（走 `/v1/media/generate`，逐张出图）  
    - **阿里云百炼**：`IMAGE_PROVIDER=wanx` + `DASHSCOPE_API_KEY`，可用 `IMAGE_MODE=sequential` 组图  
 4. 未配生图 Key 时用占位图，故事/分镜闭环仍可跑  
 5. 模型默认 `WANX_MODEL=wan2.7-image`
 
-H5 右上角「令牌」填入与 `.env` 相同的 `WEISHU_TOKEN`。
+打开 H5 用**用户名 + 密码**登录（与 `.env` 中 `WEISHU_USERNAME` / `WEISHU_PASSWORD` 一致）；登录成功后接口使用 `WEISHU_TOKEN` 作 Bearer。
 
 ## 流程
 

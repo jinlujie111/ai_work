@@ -32,6 +32,19 @@ async def lifespan(_app: FastAPI):
     settings = get_settings()
     settings.validate_startup()
     init_db()
+    try:
+        from .db import SessionLocal
+        from .job_control import recover_stale_generating
+
+        db = SessionLocal()
+        try:
+            n = recover_stale_generating(db)
+            if n:
+                logger.warning("recovered %s stale generating works", n)
+        finally:
+            db.close()
+    except Exception:  # noqa: BLE001
+        logger.exception("stale generating recovery failed")
     logger.info("weishu startup ok port=%s env=%s", settings.app_port, settings.app_env)
     yield
 

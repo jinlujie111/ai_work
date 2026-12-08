@@ -79,6 +79,8 @@ class Settings(BaseSettings):
 
     card_min: int = 10
     card_max: int = 18
+    # 卡在 story_generating / cards_generating 超过该分钟数，启动时回收为失败
+    generating_stale_minutes: int = 30
 
     database_url: str = ""
 
@@ -98,19 +100,26 @@ class Settings(BaseSettings):
     def llm_endpoint(self) -> tuple[str, str, str]:
         provider = (self.llm_provider or "minimax").strip().lower()
         if provider in {"minimax", "minimax_personal", "mm"}:
-            key = (self.minimax_api_key or self.minimax_personal_api_key).strip()
-            # 优先吃 MINIMAX_PERSONAL_*（你当前 .env 写法）
-            base = (
-                self.minimax_personal_base_url
-                or self.minimax_base_url
-                or "https://api.minimax.cn/v1"
-            ).rstrip("/")
-            model = (
-                self.llm_model
-                or self.minimax_personal_model
-                or self.minimax_model
-                or "MiniMax-M2.5"
-            ).strip()
+            # personal 与标准成套优先，避免 key/base 错配
+            personal_key = (self.minimax_personal_api_key or "").strip()
+            std_key = (self.minimax_api_key or "").strip()
+            if personal_key:
+                key = personal_key
+                base = (
+                    self.minimax_personal_base_url
+                    or self.minimax_base_url
+                    or "https://api.minimax.cn/v1"
+                ).rstrip("/")
+                model = (
+                    self.llm_model
+                    or self.minimax_personal_model
+                    or self.minimax_model
+                    or "MiniMax-M2.5"
+                ).strip()
+            else:
+                key = std_key
+                base = (self.minimax_base_url or "https://api.minimax.cn/v1").rstrip("/")
+                model = (self.llm_model or self.minimax_model or "MiniMax-M2.5").strip()
             return key, f"{base}/chat/completions", model
         if provider in {"qwen", "dashscope", "aliyun"}:
             key = self.qwen_api_key.strip()
@@ -179,13 +188,18 @@ class Settings(BaseSettings):
         return self.dashscope_base_url.rstrip("/")
 
     def image_openai_base(self) -> str:
-        """OpenAI 兼容图像接口 base（应含 /v1）。"""
+        """OpenAI / media 兼容接口 base（应含且仅含一层 /v1）。"""
         raw = (self.mao88888_base_url or "https://mao88888.com/v1").strip().rstrip("/")
         if raw.endswith("/images"):
             raw = raw[: -len("/images")]
-        if not raw.endswith("/v1"):
-            raw = f"{raw}/v1"
-        return raw
+        # https://host/api/v1 → 去掉 /api 再统一补 /v1，避免 /api/v1/v1
+        if raw.endswith("/api/v1"):
+            raw = raw[: -len("/api/v1")]
+        elif raw.endswith("/api"):
+            raw = raw[: -len("/api")]
+        if raw.endswith("/v1"):
+            return raw
+        return f"{raw}/v1"
 
     def supports_sequential_images(self) -> bool:
         """组图只在百炼协议 + wan2.7 下启用；mao OpenAI 协议走逐张。"""
