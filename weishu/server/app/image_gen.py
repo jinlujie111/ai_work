@@ -50,6 +50,15 @@ def _write_b64_image(b64: str, dest: Path) -> None:
     dest.write_bytes(base64.b64decode(raw))
 
 
+def _is_lookbook_ref_path(path: Path) -> bool:
+    """定妆原图或 lookbook_crops 裁片。"""
+    name = path.name.lower()
+    if "lookbook" in name:
+        return True
+    parts = {p.lower() for p in path.parts}
+    return "lookbook_crops" in parts
+
+
 def _file_to_data_url(path: Path, *, max_side: int = 768, jpeg_quality: int = 72) -> str:
     """参考图转 JPEG data URL；默认压到较小边长，避免请求体过大。"""
     img = Image.open(path).convert("RGB")
@@ -66,15 +75,27 @@ def _file_to_data_url(path: Path, *, max_side: int = 768, jpeg_quality: int = 72
 
 
 async def _download(url: str, dest: Path, *, attempts: int = 3) -> None:
-    """下载成片；瞬断时指数退避重试，降低「已计费却补画」风险。"""
+    """下载成片；瞬断时指数退避重试，并校验可被 PIL 打开。"""
     last_exc: Exception | None = None
     for i in range(max(1, attempts)):
         try:
             async with httpx.AsyncClient(timeout=120) as client:
                 resp = await client.get(url)
                 resp.raise_for_status()
+                raw = resp.content
+                if len(raw) < 64:
+                    raise ImageGenError("下载内容过短，不像图片")
+                ctype = (resp.headers.get("content-type") or "").lower()
+                if ctype and "html" in ctype:
+                    raise ImageGenError(f"下载到 HTML 而非图片: {ctype}")
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(resp.content)
+                dest.write_bytes(raw)
+                try:
+                    with Image.open(dest) as im:
+                        im.verify()
+                except Exception as exc:  # noqa: BLE001
+                    dest.unlink(missing_ok=True)
+                    raise ImageGenError(f"下载文件无法作为图片打开: {exc}") from exc
                 return
         except Exception as exc:  # noqa: BLE001
             last_exc = exc
@@ -293,6 +314,7 @@ async def generate_image(
     composition: str = "",
     ref_image_paths: list[Path] | None = None,
     final_prompt_override: str | None = None,
+    size_override: str | None = None,
 ) -> Path:
     """单张出图。prompt 视为「具体场景描述」；风格三层由系统组合。"""
     settings = get_settings()
@@ -314,6 +336,7 @@ async def generate_image(
             composition=composition,
             ref_image_paths=ref_image_paths,
             final_prompt_override=final_prompt_override,
+            size_override=size_override,
         )
 
     if uses_wan27():
@@ -391,6 +414,68 @@ def _extract_media_result_url(data: dict) -> str | None:
     return None
 
 
+def _clip_prompt(text: str, max_chars: int = 4800) -> str:
+    """超长时优先保住开头风格与出场约束，以及结尾负面约束。"""
+    raw = (text or "").strip()
+    if len(raw) <= max_chars:
+        return raw
+    head = max_chars * 2 // 3
+    tail = max_chars - head - 20
+    return f"{raw[:head]}\n…\n{raw[-tail:]}"
+
+
+def _error_looks_like_size_or_quality(body: str) -> bool:
+    t = (body or "").lower()
+    keys = (
+        "size",
+        "resolution",
+        "dimension",
+        "width",
+        "height",
+        "quality",
+        "像素",
+        "尺寸",
+        "分辨率",
+        "aspect",
+        "too large",
+        "payload",
+        "request entity",
+        "413",
+    )
+    return any(k in t for k in keys)
+
+
+def _error_looks_like_ref_reject(status_code: int, body: str) -> bool:
+    """区分「拒参考图」与「拒 size/quality」等可重试错误。"""
+    if status_code in {401, 403}:
+        return False
+    # 先排除尺寸/质量类，避免 invalid image size 被当成拒参考
+    if _error_looks_like_size_or_quality(body):
+        return False
+    t = (body or "").lower()
+    keys = (
+        "reference",
+        "ref image",
+        "input image",
+        "参考图",
+        "不支持图",
+        "too many image",
+        "images not",
+        "image not support",
+        "unsupported image",
+        "invalid images",
+        "no images",
+    )
+    # 单独的 "image"/"images" 太宽，仅在与拒收语义搭配时算
+    if any(k in t for k in keys):
+        return True
+    if ("images" in t or "image" in t) and any(
+        w in t for w in ("reject", "not support", "unsupported", "invalid", "不允许", "不支持", "拒")
+    ):
+        return True
+    return False
+
+
 async def _generate_openai_compat(
     prompt: str,
     dest: Path,
@@ -401,6 +486,7 @@ async def _generate_openai_compat(
     composition: str = "",
     ref_image_paths: list[Path] | None = None,
     final_prompt_override: str | None = None,
+    size_override: str | None = None,
 ) -> Path:
     """mao88888 / lk888：优先 POST /v1/media/generate，再回退 /images/generations。"""
     settings = get_settings()
@@ -412,39 +498,54 @@ async def _generate_openai_compat(
         mood=mood,
         composition=composition,
     )
-    full = (final_prompt_override or packed["final_prompt"])[:4800]
+    from .prompts import CAST_CONTROL_PROMPT
+
+    full = final_prompt_override or packed["final_prompt"]
     existing_refs = [p for p in (ref_image_paths or []) if p.exists()]
     if existing_refs:
-        full = (
-            f"{full}\n【强约束·参考图】人物五官/发型/年龄/服装必须以参考图"
-            f"（含定妆设定图）为准；场景文案只改变姿势、表情、环境与构图，"
-            f"禁止换脸、换装、换年龄段；同一角色连续分镜。"
-        )[:4800]
-    size = _media_size()
-    # 竖图产品默认强化 4:5，减少方图被压进下半区的空白
-    if "x" in size.lower():
+        has_lookbook = any(_is_lookbook_ref_path(p) for p in existing_refs)
+        ref_note = (
+            "【强约束·参考图】人物五官/发型/年龄/服装必须以参考图为准；"
+            f"{CAST_CONTROL_PROMPT}"
+        )
+        if has_lookbook:
+            ref_note += (
+                "若参考里含定妆裁片/拼图：只借用本镜出场者的脸与服装，"
+                "禁止把未出场者一起画进本镜。"
+            )
+        full = f"{full}\n{ref_note}"
+    size = (size_override or "").strip() or _media_size()
+    # 竖图产品默认强化 4:5；定妆横图不追加竖构图
+    if "x" in size.lower() and not size_override:
         try:
             w_s, h_s = size.lower().split("x", 1)
             if int(h_s) > int(w_s) and "4:5" not in full and "竖构图" not in full:
-                full = f"{full}，竖构图4:5"[:4800]
+                full = f"{full}，竖构图4:5"
         except ValueError:
             pass
+    full = _clip_prompt(full)
 
     base = settings.image_openai_base()
     model = settings.resolve_wanx_model()
     quality = settings.resolve_mao88888_quality()
-    # 定妆图稍高清，其余参考控制体积；总数由调用方截断到 ≤9
-    ref_data_urls: list[str] = []
-    for p in existing_refs:
-        side = 1024 if p.name.lower().startswith("lookbook") else 768
-        ref_data_urls.append(_file_to_data_url(p, max_side=side))
+    # 定妆/裁片更高清；普通历史参考略压体积
+    def _encode_refs(paths: list[Path]) -> list[str]:
+        out: list[str] = []
+        for p in paths:
+            if _is_lookbook_ref_path(p):
+                out.append(_file_to_data_url(p, max_side=1024, jpeg_quality=85))
+            else:
+                out.append(_file_to_data_url(p, max_side=896, jpeg_quality=78))
+        return out
+
+    ref_path_list = list(existing_refs)
+    ref_data_urls = _encode_refs(ref_path_list)
 
     headers = {
         "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",
     }
     timeout = httpx.Timeout(connect=30, read=settings.image_timeout, write=60, pool=30)
-    require_refs = bool(ref_data_urls)
 
     # —— 1) 媒体协议（lk888 / mao88888 对 wan2.7 的要求）——
     params: dict = {
@@ -461,36 +562,58 @@ async def _generate_openai_compat(
 
     async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.post(media_url, headers=headers, json=media_body)
-        # 有参考图时禁止静默剥掉 images 退回纯文生图
-        if resp.status_code >= 400 and "images" in params and require_refs:
-            raise ImageGenError(
-                f"media/generate 拒收参考图（已中止，避免无定妆出图）: "
-                f"{resp.status_code} {resp.text[:300]}"
-            )
+
+        # 拒参考：先减到 1 张，再无参考降级（记录日志，避免整组全挂）
+        if (
+            resp.status_code >= 400
+            and "images" in params
+            and _error_looks_like_ref_reject(resp.status_code, resp.text or "")
+        ):
+            if len(ref_path_list) > 1:
+                logger.warning(
+                    "media reject refs → shrink to 1: %s",
+                    (resp.text or "")[:180],
+                )
+                ref_path_list = ref_path_list[:1]
+                ref_data_urls = _encode_refs(ref_path_list)
+                params["images"] = ref_data_urls
+                media_body = {"model": model, "params": params}
+                resp = await client.post(media_url, headers=headers, json=media_body)
+            if (
+                resp.status_code >= 400
+                and "images" in params
+                and _error_looks_like_ref_reject(resp.status_code, resp.text or "")
+            ):
+                logger.warning(
+                    "media reject refs → drop images (text-only fallback): %s",
+                    (resp.text or "")[:180],
+                )
+                params.pop("images", None)
+                ref_path_list = []
+                ref_data_urls = []
+                media_body = {"model": model, "params": params}
+                resp = await client.post(media_url, headers=headers, json=media_body)
+
+        # size/quality 等兼容重试：尽量保留当前 images
         if resp.status_code >= 400 and params.get("quality"):
             params.pop("quality", None)
             media_body = {"model": model, "params": params}
             resp = await client.post(media_url, headers=headers, json=media_body)
-            if resp.status_code >= 400 and "images" in params and require_refs:
-                raise ImageGenError(
-                    f"media/generate 拒收参考图（已中止）: "
-                    f"{resp.status_code} {resp.text[:300]}"
-                )
-        # 像素尺寸被拒时：先试 1080x1350，再退 2K（尽量保住竖图）
         if resp.status_code >= 400 and "x" in str(params.get("size") or "").lower():
-            if params.get("size") != "1080x1350":
-                params["size"] = "1080x1350"
+            # 定妆横图失败时再试竖图；分镜竖图先 1080x1350 再 2K
+            fallback_sizes = (
+                ["1080x1350", "2K"]
+                if not size_override
+                else ["1920x1080", "1080x1350", "2K"]
+            )
+            for alt in fallback_sizes:
+                if params.get("size") == alt:
+                    continue
+                params["size"] = alt
                 media_body = {"model": model, "params": params}
                 resp = await client.post(media_url, headers=headers, json=media_body)
-            if resp.status_code >= 400:
-                params["size"] = "2K"
-                media_body = {"model": model, "params": params}
-                resp = await client.post(media_url, headers=headers, json=media_body)
-            if resp.status_code >= 400 and "images" in params and require_refs:
-                raise ImageGenError(
-                    f"media/generate 拒收参考图（已中止）: "
-                    f"{resp.status_code} {resp.text[:300]}"
-                )
+                if resp.status_code < 400:
+                    break
 
         if resp.status_code < 400:
             data = resp.json()
@@ -541,11 +664,18 @@ async def _generate_openai_compat(
             oai_body["image"] = ref_data_urls[0] if len(ref_data_urls) == 1 else ref_data_urls
         oai_url = f"{base}/images/generations"
         resp = await client.post(oai_url, headers=headers, json=oai_body)
-        if resp.status_code >= 400 and "image" in oai_body and require_refs:
-            raise ImageGenError(
-                f"images/generations 拒收参考图（已中止）: "
-                f"{resp.status_code} {resp.text[:300]}; media={media_err}"
+        if (
+            resp.status_code >= 400
+            and "image" in oai_body
+            and _error_looks_like_ref_reject(resp.status_code, resp.text or "")
+        ):
+            logger.warning(
+                "images/generations reject refs → drop image: %s; media=%s",
+                (resp.text or "")[:180],
+                media_err[:120],
             )
+            oai_body.pop("image", None)
+            resp = await client.post(oai_url, headers=headers, json=oai_body)
         if resp.status_code >= 400 and "quality" in oai_body:
             oai_body.pop("quality", None)
             resp = await client.post(oai_url, headers=headers, json=oai_body)
@@ -752,13 +882,12 @@ async def _generate_wanx_legacy(
         composition=composition,
     )
     full_prompt = (final_prompt_override or packed["final_prompt"]).strip()
-    # 旧 text2image 不接参考图文件：把定妆约束写进 prompt，避免静默丢弃
+    # 旧 text2image 不接参考图文件：有参考需求时直接失败，避免假装锁脸
     if ref_image_paths and any(p.exists() for p in ref_image_paths):
-        full_prompt = (
-            f"{full_prompt}。【强约束】必须与定妆/参考图人物五官发型服装年龄一致，"
-            f"场景只改姿势环境，勿换脸换装换年龄，同一角色连续分镜。"
+        raise ImageGenError(
+            "当前 wanx 旧接口不支持参考图文件，请使用 wan2.7 / mao media 渠道"
         )
-        logger.info("wanx legacy: ref images folded into prompt (no image input API)")
+    full_prompt = _clip_prompt(full_prompt)
     base = settings.image_dashscope_base()
     create_url = f"{base}/services/aigc/text2image/image-synthesis"
     headers = {

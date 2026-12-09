@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from .config import get_settings
@@ -46,18 +47,20 @@ SPLIT_SYSTEM = """你是图文分镜编剧。把已审定的故事拆成手机�
 1. 卡片数量在给定上下限之间（含）；优先 12～14 张，非必要不要顶到上限（输出过长会被截断）。
 2. characters：一条定妆串，全组复用。必须写清每人：称呼｜年龄段｜发型发色｜脸型体型｜上衣颜色款式｜裤子/裙子｜标志道具。
    - 当代「父亲」默认中年（约 45～55），短发微白即可，禁止白发苍苍、驼背老翁。
-   - 「我」若成年：青年～三十多；童年闪回另写小孩定妆，两套写清，勿混用。
-   - 例：父亲｜约50｜短寸微白｜圆脸｜旧蓝夹克灰裤；成年儿子｜约28｜短黑发｜灰T恤；童年我｜约8｜黑发微翘｜白背心短裤。
+   - 「我」若成年：定妆称呼统一用「成年我」（勿写成年儿子）；童年闪回用「童年我」，两套写清，勿混用。
+   - 例：父亲｜约50｜短寸微白｜圆脸｜旧蓝夹克灰裤；成年我｜约28｜短黑发｜灰T恤；童年我｜约8｜黑发微翘｜白背心短裤。
+   - 分镜「本镜仅出现」里的称呼必须与 characters 定妆称呼一致（可用别名：爸爸=父亲，但优先写定妆原名）。
 3. caption：1～2 句旁白（极少 3 句），口语、具体、有情绪；像回忆口述，不要长段落。
    - 禁止鸡汤说教口号；前几镜抛日常异常；中段可闪回。
    - 最后 1～2 镜只留感官余韵，不解释含义。
 4. image_prompt（只写场景内容，中文一句，约 40～100 字）：
-   必须写清：谁（可用定妆缩写）+ 一个主动作姿态 + 具体地点与关键道具 + 光线时间（清晨/傍晚/室内灯等）。
+   必须写清：谁（必须用定妆称呼）+ 一个主动作姿态 + 具体地点与关键道具 + 光线时间（清晨/傍晚/室内灯等）。
+   - 句首用「本镜仅出现：A」或「本镜仅出现：A、B」点名出场者；称呼与 characters 一致；未点名者本镜不要出现。
    - 必须匹配 caption 空间（说公司就画办公室/工位，说柜子就画柜橱，勿改成无关精装客厅）。
-   - 道具≤3；末镜可空镜/背影/静物。
+   - 道具≤3；末镜可空镜/背影/静物（静物写「本镜仅出现：无人物」）。
    - 禁止空词：温馨/感人/好看/氛围感/亲情满满。
    - 禁止写画风技法词（水彩/排线/二次元等）——画风由系统另加。
-   - 正例：「成年我穿灰T恤站在公司工位旁拆开一袋饼干咬一口，柜顶放着旧铁皮盒，室内日光灯柔和」
+   - 正例：「本镜仅出现：成年我、主管。成年我穿灰T恤坐在工位，主管站在身后轻按肩膀，室内日光灯」
 5. 穿插 2～4 张静物/空镜（铁皮盒、柜顶、饼干袋、竹床、院门、门缝暖光等）。
 6. 只输出 JSON：
 {
@@ -102,9 +105,19 @@ def _scene_needs_enrich(scene: str) -> bool:
     return any(w in s for w in _EMPTY_SCENE_WORDS)
 
 
+def _has_cast_prefix(scene: str) -> bool:
+    s = (scene or "").strip()
+    return bool(re.match(r"^本镜仅出现\s*[:：]", s))
+
+
 async def _enrich_thin_scenes(characters: str, cards: list[dict]) -> list[dict]:
-    """对过短/空泛的 image_prompt 二次加细，不动 caption。"""
-    thin_idx = [i for i, c in enumerate(cards) if _scene_needs_enrich(str(c.get("scene_prompt") or ""))]
+    """对过短/空泛/缺出场点名的 image_prompt 二次加细，不动 caption。"""
+    thin_idx = [
+        i
+        for i, c in enumerate(cards)
+        if _scene_needs_enrich(str(c.get("scene_prompt") or ""))
+        or not _has_cast_prefix(str(c.get("scene_prompt") or ""))
+    ]
     if not thin_idx:
         return cards
     payload = [
@@ -119,8 +132,9 @@ async def _enrich_thin_scenes(characters: str, cards: list[dict]) -> list[dict]:
         data = await chat_json(
             system=(
                 "你是出图场景描述精修器。只改 image_prompt 的场景内容，不要写画风技法词。"
-                "每条必须含：谁(定妆缩写)+一个主动作姿态+具体地点道具+光线时间。"
-                "禁止温馨/感人/好看/氛围感等空词；禁止画面内文字/字幕条；中文一句，40～100字。"
+                "每条必须以「本镜仅出现：A」或「本镜仅出现：A、B」或「本镜仅出现：无人物」开头，"
+                "再写：谁(定妆缩写)+一个主动作姿态+具体地点道具+光线时间。"
+                "禁止温馨/感人/好看/氛围感等空词；禁止画面内文字/字幕条；中文，约40～110字。"
                 "只输出 JSON：{\"cards\":[{\"index\":1,\"image_prompt\":\"...\"}]}"
             ),
             user=(
@@ -240,7 +254,14 @@ async def split_story_to_cards(title: str, story: str) -> tuple[str, list[dict]]
                 )
         if len(cards) < lo:
             raise LLMError(f"分镜数量不足：得到 {len(cards)} 张，至少需要 {lo} 张")
-    if not characters:
-        characters = str(cards[0].get("image_prompt") or "")[:120]
+    if not characters or "｜" not in characters and "|" not in characters:
+        raise LLMError("人物定妆串缺失或格式不对（需含称呼｜年龄｜外观）")
     cards = await _enrich_thin_scenes(characters, cards)
+    missing_cast = [
+        int(c["index"])
+        for c in cards
+        if not _has_cast_prefix(str(c.get("scene_prompt") or ""))
+    ]
+    if missing_cast:
+        logger.warning("cards still missing cast prefix after enrich: %s", missing_cast[:8])
     return characters, cards

@@ -133,8 +133,17 @@ NEGATIVE_PROMPT = (
     "不要高饱和度颜色，不要荧光色，不要金属质感，不要复杂杂乱的背景，"
     "不要过度夸张的人物表情，不要不自然的人体比例，不要畸形的手指，"
     "不要多余肢体，不要重复人物，不要模糊的人物五官，"
+    "不要把定妆设定图里的全员都画进本镜，不要无关路人凑热闹，不要未点名角色，"
     "不要水印，不要Logo，不要乱码，不要错误文字，不要英文文字，"
     "不要画面内出现任何字幕条、对话框或可读文字。"
+)
+
+# 带定妆/参考图出分镜时追加，抑制「全员 lookbook 塞进单镜」
+CAST_CONTROL_PROMPT = (
+    "【出场硬约束】定妆/参考图只提供外貌（五官发型服装年龄），不是群像构图模板。"
+    "本镜只画「具体场景描述」里点名出场的人；未点名的角色一律不要画进画面，"
+    "也不要擅自增加小孩、同事、路人等凑人数。静物/空镜则不要出现人物。"
+    "禁止换脸换装换年龄段；场景文案只改变姿势、表情、环境与构图。"
 )
 
 COMPOSITION_DEFAULT = (
@@ -179,6 +188,7 @@ def build_image_prompt(
         parts.append(f"人物外观设定（本故事定妆，须保持一致）：{characters}")
     if scene:
         parts.append(f"具体场景描述：{scene}")
+        parts.append(CAST_CONTROL_PROMPT)
     if action or mood:
         am = "；".join(x for x in (action, mood) if x)
         parts.append(f"人物动作与情绪：{am}")
@@ -188,12 +198,13 @@ def build_image_prompt(
 
     final = "\n\n".join(parts).strip()
     if len(final) > max_chars:
-        # 优先保住基础风格 + 场景 + 负面
+        # 优先保住基础风格 + 场景 + 出场约束 + 负面
         core = "\n\n".join(
             [
                 BASE_STYLE_PROMPT,
                 f"人物外观设定：{characters}" if characters else "",
                 f"具体场景描述：{scene}" if scene else "",
+                CAST_CONTROL_PROMPT if scene else "",
                 f"人物动作与情绪：{action or mood}" if (action or mood) else "",
                 composition,
                 f"负面约束：{NEGATIVE_PROMPT}" if include_negative else "",
@@ -229,7 +240,9 @@ def build_sequential_prompt(
         detail_text,
         f"人物外观设定（全组必须一致）：{characters or '保持主要人物外貌服装年龄一致'}",
         "父亲若出现：中年人，禁止白发苍苍老翁形象。",
-        f"请按顺序生成连贯组图共 {len(scenes)} 张，画风完全一致，画面内不要任何文字或字幕。",
+        CAST_CONTROL_PROMPT,
+        f"请按顺序生成连贯组图共 {len(scenes)} 张，画风完全一致，画面内不要任何文字或字幕。"
+        "每张只画该张场景点名的人，勿全员出场。",
         COMPOSITION_DEFAULT,
     ]
     for i, scene in enumerate(scenes, start=1):

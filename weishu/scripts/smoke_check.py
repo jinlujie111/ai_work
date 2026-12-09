@@ -172,13 +172,81 @@ def main() -> None:
         raw = cdir / f"{i:02d}_raw.png"
         raw.write_bytes(b"\x89PNG\r\n\x1a\n")
         fake_cards.append({"index": i, "status": "ready", "image_path": f"cards/{i:02d}_raw.png"})
-    refs15 = collect_ref_paths(ref_wid, fake_cards, for_index=15)
-    assert len(refs15) == MAX_REF_IMAGES, len(refs15)
+    # 无场景过滤时：定妆 + 最近 max_history 张
+    refs15 = collect_ref_paths(ref_wid, fake_cards, for_index=15, max_history=8)
     assert refs15[0].name == LOOKBOOK_RAW_NAME
+    assert len(refs15) == 1 + 8, len(refs15)
     assert [p.name for p in refs15[1:]] == [f"{i:02d}_raw.png" for i in range(7, 15)]
-    refs4 = collect_ref_paths(ref_wid, fake_cards, for_index=4)
+    refs4 = collect_ref_paths(ref_wid, fake_cards, for_index=4, max_history=3)
     assert [p.name for p in refs4] == [LOOKBOOK_RAW_NAME, "01_raw.png", "02_raw.png", "03_raw.png"]
     print("lookbook sliding refs ok", MAX_REF_IMAGES)
+
+    from app.service import (
+        _character_names,
+        _names_mentioned_in_scene,
+        collect_ref_paths,
+        lookbook_refs_for_scene,
+    )
+    from app.prompts import CAST_CONTROL_PROMPT
+    from app.config import get_settings as _gs
+    from PIL import Image as _PILImage
+
+    assert _character_names("父亲｜约50｜蓝夹克；成年我｜约28｜灰T恤") == ["父亲", "成年我"]
+    assert _names_mentioned_in_scene("本镜仅出现：成年我、主管。工位", ["父亲", "成年我", "主管"]) == [
+        "成年我",
+        "主管",
+    ]
+    # 别名：定妆「成年儿子」↔ 分镜「成年我」
+    assert _names_mentioned_in_scene(
+        "本镜仅出现：成年我、主管。工位",
+        ["父亲", "成年儿子", "童年我"],
+    ) == ["成年儿子"]
+    assert "未点名" in CAST_CONTROL_PROMPT
+    # 空镜 / 认不出人 → 不传 lookbook 图
+    assert lookbook_refs_for_scene(ref_wid, "甲｜青年｜A；乙｜中年｜B", "本镜仅出现：无人物。静物") == []
+    assert lookbook_refs_for_scene(ref_wid, "甲｜青年｜A；乙｜中年｜B", "办公室日光灯") == []
+    # 横排 lookbook → 只裁出场者，文件名含 lookbook_crop_
+    wide = _PILImage.new("RGB", (900, 400), (240, 240, 240))
+    wide.save(cdir / LOOKBOOK_RAW_NAME)
+    crops = lookbook_refs_for_scene(
+        ref_wid,
+        "甲｜青年｜A；乙｜中年｜B；丙｜少年｜C",
+        "本镜仅出现：甲、丙。办公室",
+    )
+    assert len(crops) == 2, crops
+    assert all(p.exists() and "lookbook_crop_" in p.name for p in crops)
+    from app.image_gen import _is_lookbook_ref_path
+
+    assert all(_is_lookbook_ref_path(p) for p in crops)
+    # 竖图群像 → 仍传整张定妆（避免零参考）
+    tall = _PILImage.new("RGB", (400, 900), (240, 240, 240))
+    tall.save(cdir / LOOKBOOK_RAW_NAME)
+    tall_refs = lookbook_refs_for_scene(
+        ref_wid,
+        "甲｜青年｜A；乙｜中年｜B；丙｜少年｜C",
+        "本镜仅出现：甲。办公室",
+    )
+    assert len(tall_refs) == 1 and tall_refs[0].name == LOOKBOOK_RAW_NAME
+    # 历史参考需出场重叠
+    wide.save(cdir / LOOKBOOK_RAW_NAME)
+    hist = collect_ref_paths(
+        ref_wid,
+        fake_cards,
+        for_index=5,
+        lookbook_paths=crops,
+        characters="甲｜青年｜A；乙｜中年｜B；丙｜少年｜C",
+        scene="本镜仅出现：甲、丙。办公室",
+        max_history=3,
+    )
+    assert crops[0] in hist or any("lookbook_crop_" in p.name for p in hist)
+    from app.image_gen import _error_looks_like_ref_reject
+
+    assert not _error_looks_like_ref_reject(400, "invalid image size 1080x1350")
+    assert _error_looks_like_ref_reject(400, "images not supported")
+    s = _gs()
+    if s.uses_mao88888():
+        _ = s.image_api_key()
+    print("lookbook cast crop ok")
 
     schema_paths = set((app.openapi().get("paths") or {}).keys())
     assert "/api/works/{work_id}/lookbook/approve" in schema_paths

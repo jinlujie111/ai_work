@@ -175,7 +175,7 @@ def health_detail(_token: str = Depends(require_token)):
     from . import image_gen
 
     settings = get_settings()
-    mode = (settings.image_mode or "sequential").strip().lower()
+    mode = settings.resolve_image_mode()
     use_seq = (
         image_gen.uses_wan27()
         and mode != "single"

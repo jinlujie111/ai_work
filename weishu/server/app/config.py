@@ -168,9 +168,12 @@ class Settings(BaseSettings):
         return (self.mao88888_quality or "standard").strip()
 
     def image_api_key(self) -> str:
-        """当前生图渠道可用的 API Key。"""
+        """当前生图渠道可用的 API Key。
+
+        mao88888 只使用 MAO88888_API_KEY，禁止回退到百炼/通义密钥，避免串渠道。
+        """
         if self.uses_mao88888():
-            return (self.mao88888_api_key or self.dashscope_api_key or self.qwen_api_key or "").strip()
+            return (self.mao88888_api_key or "").strip()
         return self.dashscope_key()
 
     def image_dashscope_base(self) -> str:
@@ -204,6 +207,15 @@ class Settings(BaseSettings):
         if raw.endswith("/v1"):
             return raw
         return f"{raw}/v1"
+
+    def resolve_image_mode(self) -> str:
+        raw = (self.image_mode or "sequential").strip().lower()
+        if raw in {"single", "one", "逐张"}:
+            return "single"
+        if raw in {"sequential", "seq", "group", "batch", "组图"}:
+            return "sequential"
+        # 未知值：偏安全走逐张，避免误开组图
+        return "single"
 
     def supports_sequential_images(self) -> bool:
         """组图只在百炼协议 + wan2.7 下启用；mao OpenAI 协议走逐张。"""

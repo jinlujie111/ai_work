@@ -327,20 +327,29 @@ def update_card_prompt(
         if int(c.get("index") or 0) != index:
             continue
         found = True
+        scene_changed = False
         if body.scene_prompt is not None:
             c["scene_prompt"] = body.scene_prompt.strip()
+            scene_changed = True
         if body.image_prompt is not None:
             c["image_prompt"] = body.image_prompt.strip()
             if body.scene_prompt is None:
                 c["scene_prompt"] = body.image_prompt.strip()
+            scene_changed = True
         if body.action is not None:
             c["action"] = body.action.strip()
+            scene_changed = True
         if body.mood is not None:
             c["mood"] = body.mood.strip()
+            scene_changed = True
         if body.composition is not None:
             c["composition"] = body.composition.strip()
+            scene_changed = True
         if body.final_prompt is not None:
             c["final_prompt"] = body.final_prompt.strip()
+        elif scene_changed:
+            # 改了场景/动作后丢弃旧最终提示，避免静默覆盖新场景与出场约束
+            c.pop("final_prompt", None)
         if body.caption is not None:
             c["caption"] = body.caption.strip()
         break

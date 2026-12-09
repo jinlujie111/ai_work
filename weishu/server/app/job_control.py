@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+import uuid
 from datetime import timedelta
 
 from sqlalchemy import select
@@ -23,13 +24,51 @@ def cancel_flag_path(work_id: int):
     return work_dir(work_id) / "cancel.flag"
 
 
+def run_token_path(work_id: int):
+    return work_dir(work_id) / "run.token"
+
+
+def begin_run(work_id: int) -> str:
+    """新开后台任务代次；旧 worker 写回前应校验 is_current_run。"""
+    token = uuid.uuid4().hex
+    path = run_token_path(work_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(token, encoding="utf-8")
+    return token
+
+
+def is_current_run(work_id: int, token: str | None) -> bool:
+    if not token:
+        return True
+    path = run_token_path(work_id)
+    if not path.exists():
+        return False
+    try:
+        return path.read_text(encoding="utf-8").strip() == token
+    except OSError:
+        return False
+
+
+def clear_run_token(work_id: int, token: str | None = None) -> None:
+    """仅清理本代次 token，避免抹掉后来者的代次。"""
+    path = run_token_path(work_id)
+    if not path.exists():
+        return
+    if token and not is_current_run(work_id, token):
+        return
+    path.unlink(missing_ok=True)
+
+
 def request_cancel(work_id: int) -> None:
     path = cancel_flag_path(work_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(utcnow().isoformat(), encoding="utf-8")
 
 
-def clear_cancel(work_id: int) -> None:
+def clear_cancel(work_id: int, *, run_token: str | None = None) -> None:
+    """清理取消标记；若传入 run_token 且已不是当前代次则跳过。"""
+    if run_token is not None and not is_current_run(work_id, run_token):
+        return
     path = cancel_flag_path(work_id)
     if path.exists():
         path.unlink(missing_ok=True)
@@ -71,13 +110,17 @@ def recover_stale_generating(db: Session) -> int:
             cards = work.get_cards()
             ready = count_ready(cards)
             failed = count_failed(cards)
-            if ready > 0 and failed == 0:
+            total = len(cards)
+            # 有 pending/未齐整时不要标 cards_ready，避免「待审」但缺图
+            if ready > 0 and failed == 0 and ready >= total and total > 0:
                 work.status = "cards_ready"
-                work.progress_message = f"出图中断已回收（完成 {ready}/{len(cards)}）"
+                work.progress_message = f"出图中断已回收（完成 {ready}/{total}）"
                 work.error_message = f"生成超时（>{minutes} 分钟），已保留已完成卡片"
             elif ready > 0:
                 work.status = "cards_failed"
-                work.progress_message = f"出图中断已回收（就绪 {ready}/{len(cards)}，失败 {failed}）"
+                work.progress_message = (
+                    f"出图中断已回收（就绪 {ready}/{total}，失败 {failed}）"
+                )
                 work.error_message = f"生成超时（>{minutes} 分钟），已保留已完成卡片"
             else:
                 work.status = "cards_failed"
@@ -85,6 +128,7 @@ def recover_stale_generating(db: Session) -> int:
         work.progress_message = work.progress_message or "已超时回收"
         work.updated_at = utcnow()
         clear_cancel(work.id)
+        clear_run_token(work.id)
         n += 1
         logger.warning(
             "recovered stale work id=%s from=%s minutes=%s",
