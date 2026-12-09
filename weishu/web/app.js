@@ -425,12 +425,17 @@
     if (storyVisible) {
       const needApprove = s === "story_ready";
       const topics = (w.topics || []).map((t) => `<span>#${escapeHtml(t)}</span>`).join("");
+      const hookLine = (w.hook || "").trim()
+        ? `<p class="story-hook"><strong>钩子</strong>：${escapeHtml(w.hook.trim())}</p>`
+        : needApprove
+          ? `<p class="story-hook muted">（无钩子摘要：可打回重写）</p>`
+          : "";
       const approval = needApprove
         ? `<div class="approval">
             <h4>待你确认</h4>
-            <p><strong>要做什么</strong>：通过后先生成全员定妆图（再确认定妆才出分镜）。<br/>
-            <strong>影响</strong>：确认标题、正文与话题是否可发。<br/>
-            <strong>凭什么</strong>：下方完整故事正文。</p>
+            <p><strong>要做什么</strong>：先看标题是否想点开、钩子是否能让人留言；通过后先出定妆。<br/>
+            <strong>影响</strong>：标题会作发布首行钩子；正文与话题一并带走。<br/>
+            <strong>凭什么</strong>：下方标题、钩子摘要与完整故事。</p>
             <div class="actions">
               <button type="button" class="danger" data-act="reject-story">打回重写</button>
               <button type="button" class="ghost" data-act="regen-story">仅重写故事</button>
@@ -445,7 +450,7 @@
           label: needApprove ? "故事待审" : "故事已就绪",
           meta: needApprove ? "等你" : statusLabel(s),
           result: w.title || "（无标题）",
-          bodyHtml: `<div class="story-block"><h3>${escapeHtml(w.title || "")}</h3><pre>${escapeHtml(
+          bodyHtml: `<div class="story-block"><h3>${escapeHtml(w.title || "")}</h3>${hookLine}<pre>${escapeHtml(
             w.story || ""
           )}</pre><div class="topics">${topics}</div></div>${approval}`,
           open:
@@ -824,6 +829,7 @@
       w.error_message || "",
       w.title || "",
       w.story || "",
+      w.hook || "",
       w.lookbook_url || "",
       w.characters || "",
       cards,

@@ -26,6 +26,8 @@ class Work(Base):
     inspiration: Mapped[str] = mapped_column(Text, default="")
     title: Mapped[str] = mapped_column(String(200), default="")
     story: Mapped[str] = mapped_column(Text, default="")
+    # 编辑用共鸣钩子（不进发布正文）；故事验收强制非空
+    hook: Mapped[str] = mapped_column(String(300), default="")
     topics_json: Mapped[str] = mapped_column(Text, default="[]")
     cards_json: Mapped[str] = mapped_column(Text, default="[]")
     # 整组人物定妆描述，出图时每张/每批复用

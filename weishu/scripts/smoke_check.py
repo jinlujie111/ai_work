@@ -253,6 +253,33 @@ def main() -> None:
     assert "/api/works/{work_id}/lookbook/regen" in schema_paths
     print("lookbook routes ok")
 
+    from app.story import validate_story_payload
+
+    bad = validate_story_payload("父爱如山", "短", "", "")
+    assert any("鸡汤" in x or "标题" in x for x in bad), bad
+    good_story = (
+        "现在半夜，电话响了，是老爸说水果到了。\n\n"
+        "小时候他也这样，把铁皮盒从柜顶翻下来，塞给我两块饼干。\n\n"
+        "门口的灯还亮着，那味道好像还在。"
+    )
+    # 凑够长度
+    good_story = (good_story + "那天夜里风不大，院子里安静。") * 8
+    ok = validate_story_payload(
+        "半夜被老爸的水果电话叫醒",
+        good_story,
+        "被父母的深夜关心突然戳到",
+        "门口暖灯与未接的下一通电话",
+    )
+    assert ok == [], ok
+    weak_title = validate_story_payload(
+        "温暖的家",
+        good_story,
+        "被父母的深夜关心突然戳到",
+        "门口暖灯与未接的下一通电话",
+    )
+    assert any("钩子" in x or "鸡汤" in x for x in weak_title), weak_title
+    print("story hook validate ok")
+
     print("ALL SMOKE CHECKS PASSED")
 
 

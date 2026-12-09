@@ -44,6 +44,7 @@ class WorkOut(BaseModel):
     inspiration: str
     title: str
     story: str
+    hook: str = ""
     characters: str = ""
     topics: list[str] = []
     cards: list[CardOut] = []
@@ -98,6 +99,7 @@ class WorkOut(BaseModel):
             inspiration=work.inspiration or "",
             title=work.title or "",
             story=work.story or "",
+            hook=getattr(work, "hook", None) or "",
             characters=getattr(work, "characters", None) or "",
             topics=work.get_topics(),
             cards=cards,

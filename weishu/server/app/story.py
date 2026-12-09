@@ -7,7 +7,74 @@ from typing import Any
 from .config import get_settings
 from .llm import LLMError, chat_json
 
+
 logger = logging.getLogger("weishu.story")
+
+# 标题/正文鸡汤禁词（命中即验收失败）
+_SOUP_WORDS = (
+    "珍惜父母",
+    "父爱如山",
+    "母爱如水",
+    "感恩",
+    "别等失去",
+    "其实爱一直都在",
+    "家是温暖的港湾",
+    "陪伴是最长情",
+    "岁月静好",
+    "孝顺",
+    "多陪陪",
+    "要珍惜",
+    "人间值得",
+)
+
+# 标题钩子信号：对比/反转/异常时刻/半截悬念（满足 ≥1）
+_TITLE_HOOK_MARKERS = (
+    "却",
+    "才发现",
+    "原来",
+    "没想到",
+    "半夜",
+    "凌晨",
+    "突然",
+    "竟然",
+    "偏偏",
+    "居然",
+    "以为",
+    "第一次",
+    "最后一次",
+    "再也",
+    "还在",
+    "替我",
+    "喊醒",
+    "叫醒",
+    "偷偷",
+    "差点",
+    "反过来",
+    "？",
+    "?",
+    "…",
+    "...",
+)
+
+_TIMELINE_MARKERS = (
+    "小时候",
+    "那年",
+    "那时",
+    "童年",
+    "记得",
+    "如今",
+    "现在",
+    "后来",
+    "那天",
+    "以前",
+    "长大",
+    "当年",
+    "那会儿",
+    "昨天",
+    "今晚",
+    "昨夜",
+    "清晨",
+)
 
 STORY_SYSTEM = """你是今日头条/抖音「亲情怀旧图文微故事」编剧。
 目标：写出让人忍不住在评论区接自己经历的短故事，而不是讲道理。
@@ -18,23 +85,34 @@ STORY_SYSTEM = """你是今日头条/抖音「亲情怀旧图文微故事」编�
    - 现在：一件不合时宜/好笑/心酸的小事（买水果、深夜分享、叫醒家人…）
    - 闪回：童年同源记忆（同一动作换道具/场景）
    - 收束：身份对调后，用「未说尽的想象」收尾，不要下结论
-3. 禁止鸡汤说教：不要写「要珍惜父母」「父爱如山」「感恩」「别等失去才…」「其实爱一直都在」等总结句；不要口号、金句排比、心灵鸡汤收尾。
-4. 结尾必须留想象空间（硬性）：
-   - 停在具体感官/画面上，让读者自己补全「后来怎样」「我也有过…」
-   - 可用轻飘的未完成感：忽然想起、好像又听见、那味道还在、门口的灯还亮着…
-   - 不要把情感解释满，不要道德答案，不要强行提问说教（少用「你呢？」「你会懂吗？」）
-   - 目标：评论区愿意续写自己的想象与记忆
-5. 平台友好：不涉政、不猎奇虐待、不贩卖极端苦难；温暖、克制、可转发。
-6. 只输出 JSON，不要 Markdown。
+3. 标题必须是发布钩子（硬性，会程序验收）：
+   - 20字以内；必须含具体物件/动作或异常时刻，让人想点开
+   - 至少带一种钩子信号：反转（却/原来/没想到）、异常时间（半夜/凌晨）、半截悬念（…/？）、身份错位
+   - 禁止鸡汤抽象标题与禁词：珍惜父母、父爱如山、感恩、别等失去、其实爱一直都在、岁月静好…
+   - 正例：半夜被老爸的水果电话叫醒；买水果时忽然想起铁皮盒；他把我喊醒，像很多年前
+   - 反例：父爱如山；要珍惜父母；温暖的家；一份迟到的理解
+4. 禁止鸡汤说教：不要写上述禁词与「你呢？你会懂吗？」类说教收尾；不要口号、金句排比。
+5. 结尾必须留想象空间（硬性）：
+   - 停在具体感官/画面上，让读者自己补全
+   - 可用：忽然想起、好像又听见、那味道还在、门口的灯还亮着…
+   - 不要把情感解释满，不要道德答案
+6. 平台友好：不涉政、不猎奇虐待、不贩卖极端苦难；温暖、克制、可转发。
+7. 只输出 JSON，不要 Markdown。
 
 JSON 字段：
 {
-  "title": "悬念感标题，20字内，忌鸡汤词",
-  "story": "完整故事正文，400～900字，分段用\\n\\n；最后一段必须留白可想象",
+  "title": "带钩子的悬念标题，20字内，含物件/动作/反转，忌鸡汤词",
+  "story": "完整故事正文，400～900字，分段用\\n\\n；必须含现在与过去线索；最后一段留白可想象",
   "topics": ["话题1", "话题2", "话题3"],
-  "hook": "一句话说明评论区可能被勾起的共鸣点（给编辑看，不要写进正文）",
-  "ending_image": "结尾留给读者想象的那一帧画面（一句，勿说教）"
+  "hook": "一句话说明评论区可能被勾起的共鸣点（必填，给编辑看，不要写进正文）",
+  "ending_image": "结尾留给读者想象的那一帧画面（必填一句，勿说教）"
 }
+"""
+
+TITLE_REWRITE_SYSTEM = """你是头条/抖音图文标题编辑。只改写标题，使它成为强点击钩子。
+硬性：20字内；含具体物件或动作或异常时刻；带反转/悬念信号（却/原来/半夜/？/…等）；
+禁止鸡汤词（父爱如山、珍惜父母、感恩、别等失去、岁月静好等）。
+只输出 JSON：{"title":"..."}
 """
 
 SPLIT_SYSTEM = """你是图文分镜编剧。把已审定的故事拆成手机轮播卡：版式是「上字下图」。
@@ -72,20 +150,103 @@ SPLIT_SYSTEM = """你是图文分镜编剧。把已审定的故事拆成手机�
 """
 
 
-async def generate_story(inspiration: str) -> dict[str, Any]:
-    data = await chat_json(
-        system=STORY_SYSTEM,
-        user=f"用户灵感：\n{inspiration.strip()}",
-        purpose="story",
+def _find_soup(text: str) -> str | None:
+    for w in _SOUP_WORDS:
+        if w in (text or ""):
+            return w
+    return None
+
+
+def _title_has_hook_signal(title: str) -> bool:
+    t = (title or "").strip()
+    if any(m in t for m in _TITLE_HOOK_MARKERS):
+        return True
+    # 具体物件/动作的弱信号：含常见生活名词或动词叠用
+    concrete = (
+        "电话",
+        "水果",
+        "盒子",
+        "饼干",
+        "柜子",
+        "竹床",
+        "门口",
+        "灯",
+        "钥匙",
+        "饭盒",
+        "拖鞋",
+        "闹钟",
+        "微信",
+        "语音",
+        "买",
+        "喊",
+        "醒",
+        "寄",
+        "翻",
+        "打开",
+        "煮",
+        "等",
     )
+    return sum(1 for c in concrete if c in t) >= 2
+
+
+def validate_story_payload(
+    title: str,
+    story: str,
+    hook: str = "",
+    ending_image: str = "",
+) -> list[str]:
+    """返回未通过项；空列表表示通过。供生成验收与单测。"""
+    issues: list[str] = []
+    title = (title or "").strip()
+    story = (story or "").strip()
+    hook = (hook or "").strip()
+    ending_image = (ending_image or "").strip()
+
+    if not title:
+        issues.append("缺少标题")
+    else:
+        if len(title) > 20:
+            issues.append(f"标题超过20字（{len(title)}）")
+        soup = _find_soup(title)
+        if soup:
+            issues.append(f"标题含鸡汤词「{soup}」")
+        if not _title_has_hook_signal(title):
+            issues.append("标题缺少钩子信号（反转/异常时刻/悬念/具体物件动作）")
+
+    if not story:
+        issues.append("缺少正文")
+    else:
+        if len(story) < 280:
+            issues.append(f"正文过短（{len(story)}字，至少约280）")
+        if len(story) > 1200:
+            issues.append(f"正文过长（{len(story)}字，建议≤900）")
+        soup = _find_soup(story)
+        if soup:
+            issues.append(f"正文含鸡汤词「{soup}」")
+        if not any(m in story for m in _TIMELINE_MARKERS):
+            issues.append("正文缺少双时间线线索（现在/过去标记）")
+        last = story.split("\n\n")[-1].strip() if story else ""
+        last_soup = _find_soup(last)
+        if last_soup:
+            issues.append(f"结尾段含鸡汤词「{last_soup}」")
+        if re.search(r"(你呢|你会懂吗|请珍惜|一定要陪)", last):
+            issues.append("结尾段含说教式提问/口号")
+
+    if not hook or len(hook) < 6:
+        issues.append("缺少可用的 hook（编辑共鸣点）")
+    if not ending_image or len(ending_image) < 4:
+        issues.append("缺少 ending_image（结尾留白画面）")
+
+    return issues
+
+
+def _parse_story_data(data: dict[str, Any]) -> dict[str, Any]:
     title = str(data.get("title") or "").strip()
     story = str(data.get("story") or "").strip()
     topics = data.get("topics") or []
     if not isinstance(topics, list):
         topics = []
     topics = [str(t).strip() for t in topics if str(t).strip()][:6]
-    if not title or not story:
-        raise LLMError("故事生成结果缺少 title/story")
     return {
         "title": title,
         "story": story,
@@ -93,6 +254,84 @@ async def generate_story(inspiration: str) -> dict[str, Any]:
         "hook": str(data.get("hook") or "").strip(),
         "ending_image": str(data.get("ending_image") or "").strip(),
     }
+
+
+async def _rewrite_title_only(inspiration: str, story: str, bad_title: str, issues: list[str]) -> str:
+    data = await chat_json(
+        system=TITLE_REWRITE_SYSTEM,
+        user=(
+            f"原标题不合格：{bad_title}\n"
+            f"原因：{'；'.join(issues)}\n"
+            f"用户灵感：{inspiration.strip()}\n"
+            f"故事正文（供提炼钩子，勿改写正文）：\n{story[:1200]}"
+        ),
+        purpose="story_title",
+    )
+    return str(data.get("title") or "").strip()
+
+
+async def generate_story(inspiration: str) -> dict[str, Any]:
+    """生成故事；标题/钩子硬验收，整篇最多 3 次，标题可再单改 1 次。"""
+    inspiration = (inspiration or "").strip()
+    last_issues: list[str] = ["未生成"]
+    result: dict[str, Any] | None = None
+
+    for attempt in range(1, 4):
+        retry_hint = ""
+        if attempt > 1 and last_issues:
+            retry_hint = (
+                f"\n\n【第{attempt}次，上次未过验收】必须修正：\n- "
+                + "\n- ".join(last_issues)
+                + "\n标题务必带钩子信号；hook 与 ending_image 必填。"
+            )
+        data = await chat_json(
+            system=STORY_SYSTEM,
+            user=f"用户灵感：\n{inspiration}{retry_hint}",
+            purpose="story",
+        )
+        parsed = _parse_story_data(data)
+        issues = validate_story_payload(
+            parsed["title"],
+            parsed["story"],
+            parsed["hook"],
+            parsed["ending_image"],
+        )
+        if not issues:
+            logger.info("story accepted attempt=%s title=%s", attempt, parsed["title"][:24])
+            return parsed
+        last_issues = issues
+        result = parsed
+        logger.warning("story reject attempt=%s issues=%s", attempt, issues)
+
+    # 正文/hook 已可用时，只抢救标题（省一次整篇）
+    assert result is not None
+    title_only = [
+        i
+        for i in last_issues
+        if i.startswith("标题") or i.startswith("缺少标题")
+    ]
+    non_title = [i for i in last_issues if i not in title_only]
+    if result["story"] and result["hook"] and result["ending_image"] and not non_title:
+        try:
+            new_title = await _rewrite_title_only(
+                inspiration, result["story"], result["title"], title_only or last_issues
+            )
+            if new_title:
+                result["title"] = new_title
+            issues = validate_story_payload(
+                result["title"],
+                result["story"],
+                result["hook"],
+                result["ending_image"],
+            )
+            if not issues:
+                logger.info("story title rewrite accepted title=%s", result["title"][:24])
+                return result
+            last_issues = issues
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("title rewrite failed: %s", exc)
+
+    raise LLMError("故事未过钩子验收：" + "；".join(last_issues[:6]))
 
 
 _EMPTY_SCENE_WORDS = ("温馨", "感人", "好看", "氛围感", "亲情满满", "岁月静好", "充满爱")

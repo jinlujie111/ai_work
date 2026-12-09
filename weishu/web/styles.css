@@ -639,6 +639,17 @@ body {
   margin-bottom: 6px;
 }
 
+.story-hook {
+  margin: 0 0 8px;
+  font-size: 0.82rem;
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+
+.story-hook.muted {
+  color: var(--ink-3);
+}
+
 .story-block pre {
   white-space: pre-wrap;
   font-family: inherit;

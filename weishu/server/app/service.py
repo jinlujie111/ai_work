@@ -314,6 +314,7 @@ async def run_generate_story(work_id: int) -> None:
             return
         work.title = result["title"]
         work.story = result["story"]
+        work.hook = str(result.get("hook") or "")[:300]
         work.set_topics(result.get("topics") or [])
         _touch(work, status="story_ready", progress="故事已生成，请审核")
         _commit_if_current(db, work_id, run_token)

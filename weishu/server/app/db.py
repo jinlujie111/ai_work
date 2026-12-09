@@ -26,7 +26,7 @@ def init_db() -> None:
     from . import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
-    # SQLite 轻量迁移：补 characters 列
+    # SQLite 轻量迁移：补缺列
     url = get_settings().resolve_database_url()
     if url.startswith("sqlite"):
         with engine.begin() as conn:
@@ -34,6 +34,8 @@ def init_db() -> None:
             names = {c[1] for c in cols}
             if "characters" not in names:
                 conn.execute(text("ALTER TABLE works ADD COLUMN characters TEXT DEFAULT ''"))
+            if "hook" not in names:
+                conn.execute(text("ALTER TABLE works ADD COLUMN hook VARCHAR(300) DEFAULT ''"))
 
 
 def get_db() -> Generator[Session, None, None]:
