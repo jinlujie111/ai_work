@@ -5,6 +5,7 @@
   let pollTimer = null;
   let pollGen = 0;
   let cancelling = false;
+  let lastStreamFingerprint = "";
   let pubUi = {
     workId: null,
     plat: "toutiao",
@@ -790,6 +791,7 @@
   function clearWorkbench() {
     currentId = null;
     currentWork = null;
+    lastStreamFingerprint = "";
     pubUi = {
       workId: null,
       plat: "toutiao",
@@ -805,14 +807,70 @@
     $("btn-stop").disabled = true;
   }
 
+  /** 轮询刷新用：状态/图文没变就不重画流，避免闪一下又滚回第一张 */
+  function streamFingerprint(w) {
+    if (!w) return "";
+    const cards = (w.cards || [])
+      .map(
+        (c) =>
+          `${c.index}:${c.status || ""}:${c.image_url || ""}:${c.raw_image_url || ""}:${c.caption || ""}`
+      )
+      .join("|");
+    return [
+      w.id,
+      w.status,
+      w.updated_at || "",
+      w.progress_message || "",
+      w.error_message || "",
+      w.title || "",
+      w.story || "",
+      w.lookbook_url || "",
+      w.characters || "",
+      cards,
+    ].join("::");
+  }
+
+  function captureStreamViewState() {
+    const scroller = $("stream-scroll");
+    const strip = document.querySelector("#run-stream .cards-strip");
+    return {
+      scrollTop: scroller ? scroller.scrollTop : 0,
+      stripLeft: strip ? strip.scrollLeft : 0,
+    };
+  }
+
+  function restoreStreamViewState(state) {
+    if (!state) return;
+    const scroller = $("stream-scroll");
+    if (scroller) scroller.scrollTop = state.scrollTop;
+    const strip = document.querySelector("#run-stream .cards-strip");
+    if (strip) strip.scrollLeft = state.stripLeft;
+  }
+
   function renderWorkbench(w, shouldScrollStream) {
     syncRunForWork(w);
+    const forceScroll = shouldScrollStream !== false;
+    const fp = streamFingerprint(w);
+    const streamUnchanged = !forceScroll && fp && fp === lastStreamFingerprint;
+
     // 先画右侧，避免后续步骤抛错时 aside 一直停在占位文案
     renderAside(w);
+
+    if (streamUnchanged) {
+      return;
+    }
+
+    const viewState = forceScroll ? null : captureStreamViewState();
     renderStream(w);
-    if (shouldScrollStream !== false) {
+    lastStreamFingerprint = fp;
+
+    if (forceScroll) {
       const scroller = $("stream-scroll");
       if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    } else {
+      // 等图片布局后再恢复，避免 strip 宽度未就绪时 scrollLeft 被钳成 0
+      restoreStreamViewState(viewState);
+      requestAnimationFrame(() => restoreStreamViewState(viewState));
     }
   }
 
