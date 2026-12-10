@@ -89,8 +89,11 @@ def upsert_skill(
         )
         .first()
     )
-    if not existing and user.membership == "free" and skill_count(db, user.id) >= FREE_SKILL_LIMIT:
-        raise ValueError(f"免费用户技能档案最多 {FREE_SKILL_LIMIT} 条，开通会员可无限")
+    if not existing and skill_count(db, user.id) >= FREE_SKILL_LIMIT:
+        from .workflows.plan_quota import membership_grants
+
+        if not membership_grants(user):
+            raise ValueError(f"技能档案最多 {FREE_SKILL_LIMIT} 条")
 
     from_level = int(existing.level) if existing else 0
     if existing:

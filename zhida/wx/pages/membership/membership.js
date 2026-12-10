@@ -22,7 +22,7 @@ Page({
             ? `${user.membership === 'year' ? '年' : '月'}会员`
             : (() => {
                 const q = user.goal_quota || {};
-                const limit = q.limit != null ? q.limit : 5;
+                const limit = q.limit != null ? q.limit : 20;
                 const used = q.used != null ? q.used : 0;
                 return `免费版 · 学习目标 ${used}/${limit}`;
               })(),

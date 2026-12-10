@@ -8,6 +8,7 @@ Page({
     domain: 'all',
     categories: [{ key: 'all', label: '全部', count: 0 }],
     items: [],
+    skeletons: [1, 2, 3],
     usingId: 0,
     loading: false
   },
@@ -58,8 +59,10 @@ Page({
             title: it.title,
             domain: it.domain || 'generic',
             domainLabel: it.domain_label || it.domainLabel || '综合',
+            overview: String(it.skill_overview || '').replace(/\s+/g, ' ').trim(),
             moduleCount: it.module_count || 0,
             estimatedDays: it.estimated_days || 0,
+            useCount: it.use_count || 0,
             owned: !!it.owned,
             ownedGoalId: it.owned_goal_id || 0,
             ownedStatus: it.owned_status || ''

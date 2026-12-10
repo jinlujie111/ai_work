@@ -4,6 +4,8 @@
     <view class="zd-muted" wx:if="{{expiresAt}}">至 {{expiresAt}}</view>
   </view>
 
+  <view class="zd-muted" wx:if="{{!plans.length}}">会员暂未开放</view>
+
   <view class="plan" wx:for="{{plans}}" wx:key="id">
     <view class="plan__row">
       <view>

@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from ..auth import get_current_user
 from ..db import get_db
 from ..models import Goal, User, UserSkill
+from ..workflows.plan_quota import membership_grants
 from ..skills_service import (
     FREE_SKILL_LIMIT,
     build_skill_graph,
@@ -51,7 +52,7 @@ def list_skills(user: User = Depends(get_current_user), db: Session = Depends(ge
     return {
         "items": [serialize_skill(r) for r in rows],
         "count": len(rows),
-        "limit": None if user.membership != "free" else FREE_SKILL_LIMIT,
+        "limit": None if membership_grants(user) else FREE_SKILL_LIMIT,
         "confirmed_count": len([r for r in rows if r.confirmed]),
     }
 

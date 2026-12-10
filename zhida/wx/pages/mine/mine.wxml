@@ -55,10 +55,6 @@
         <text class="block__name">账户</text>
       </view>
       <view class="sheet">
-        <view class="row" bind:tap="onMembership">
-          <text class="row__title">会员</text>
-          <text class="row__val">{{user.is_member ? '已开通' : '免费版'}}</text>
-        </view>
         <view class="row row--danger" bind:tap="onClear">
           <text class="row__title">退出登录</text>
           <text class="row__chev">›</text>

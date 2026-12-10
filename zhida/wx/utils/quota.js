@@ -1,4 +1,4 @@
-/** 免费目标名额用尽时引导开通会员 */
+/** 目标名额用尽时只提示，不再跳会员 */
 
 function isQuotaExceeded(errOrMsg) {
   const msg =
@@ -29,25 +29,20 @@ function isQuotaFull(userOrQuota) {
 function goMembership(content) {
   const text =
     content ||
-    '免费用户最多保留 5 个目标（进行中/暂停/已完成/待确认/已终止均计入）。终止或放弃不释放名额；开通会员不限数量。';
+    '最多保留 20 个目标（进行中、暂停、已完成、待确认、已终止都计入）。终止或放弃不释放名额。';
   return new Promise((resolve) => {
     wx.showModal({
-      title: '免费名额已满',
+      title: '名额已满',
       content: String(text).slice(0, 200),
-      confirmText: '去开通',
-      cancelText: '取消',
-      success(res) {
-        if (res.confirm) {
-          wx.navigateTo({ url: '/pages/membership/membership' });
-        }
-        resolve(!!res.confirm);
-      },
+      showCancel: false,
+      confirmText: '知道了',
+      success: () => resolve(false),
       fail: () => resolve(false)
     });
   });
 }
 
-/** 捕获错误：若是名额满则弹窗跳会员，返回 true 表示已处理 */
+/** 捕获错误：若是名额满则提示，返回 true 表示已处理 */
 function handleQuotaError(err) {
   if (!isQuotaExceeded(err)) return false;
   goMembership(err && err.message);

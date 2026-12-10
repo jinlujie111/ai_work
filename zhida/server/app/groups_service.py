@@ -22,7 +22,7 @@ from .models import (
     User,
 )
 from .workflows.fallback import today_str
-from .workflows.plan import goal_quota_info, serialize_goal
+from .workflows.plan import goal_quota_info, quota_full_detail, serialize_goal
 
 
 def code(n: int = 8) -> str:
@@ -186,7 +186,7 @@ def clone_template(db: Session, user: User, share_code: str, baseline: str = "")
     if not quota["is_member"] and quota["remaining"] is not None and quota["remaining"] <= 0:
         raise HTTPException(
             status_code=400,
-            detail="免费名额已满，请完成或删除目标后再复制，或开通会员",
+            detail=quota_full_detail(),
         )
 
     minutes = int(user.daily_minutes_weekday or 60)

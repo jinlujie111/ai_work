@@ -13,7 +13,7 @@ from ..market_service import (
     serialize_market_item,
 )
 from ..models import Goal, PlanVersion, SkillMarketItem, User
-from ..workflows.plan import FREE_GOAL_LIMIT, goal_quota_info, serialize_goal
+from ..workflows.plan import goal_quota_info, quota_full_detail, serialize_goal
 from ..workflows.fallback import today_str
 import json
 
@@ -118,13 +118,7 @@ def market_use(
 
     quota = goal_quota_info(db, user)
     if not quota["is_member"] and quota["remaining"] <= 0:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"免费用户最多保留 {FREE_GOAL_LIMIT} 个目标"
-                "（进行中/暂停/已完成/待确认/已终止均计入，终止不释放）。"
-            ),
-        )
+        raise HTTPException(status_code=400, detail=quota_full_detail())
 
     # 与「我的」每日可用时间对齐，按模块量估算截止日（禁止写成当天）
     minutes = int(user.daily_minutes_weekday or 60)

@@ -89,12 +89,19 @@ def main() -> int:
         expect(out.get("id") == state["user_id"], "me id mismatch")
         return f"membership={out.get('membership')} quota={out.get('goal_quota')}"
 
-    def activate_member():
-        out = req("POST", "/api/me/membership/activate", {"plan": "month"}, state["token"])
-        expect(out.get("ok") is True, str(out))
+    def membership_off():
+        failed = False
+        try:
+            req("POST", "/api/me/membership/activate", {"plan": "month"}, state["token"])
+        except Fail as e:
+            failed = True
+            expect("403" in str(e), str(e))
+        expect(failed, "activate should be disabled")
         me = req("GET", "/api/me", token=state["token"])
-        expect(me.get("is_member") is True, f"not member: {me}")
-        return f"plan={out.get('membership')}"
+        expect(me.get("is_member") is False, f"still member: {me}")
+        q = me.get("goal_quota") or {}
+        expect(q.get("limit") == 20, f"quota={q}")
+        return f"limit={q.get('limit')}"
 
     def plan_draft():
         out = req(
@@ -315,7 +322,7 @@ def main() -> int:
     case("02_auth_mode", auth_mode)
     case("03_dev_login", login)
     case("04_me", me)
-    case("05_membership_activate", activate_member)
+    case("05_membership_off", membership_off)
     case("06_plan_draft", plan_draft)
     case("07_confirm_modules", confirm)
     case("08_today_complete", today_and_complete)

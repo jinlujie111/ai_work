@@ -8,10 +8,13 @@ from .plan_draft import generate_plan_draft
 from .plan_persist import _apply_skills_skip, _persist_stages_and_tasks
 from .plan_quota import (
     FREE_GOAL_LIMIT,
+    MEMBERSHIP_ENABLED,
     QUOTA_STATUSES,
     _is_member,
     count_quota_goals,
     goal_quota_info,
+    membership_grants,
+    quota_full_detail,
 )
 from .plan_scheduling import (
     apply_goal_priority_order,
@@ -33,10 +36,13 @@ __all__ = [
     "ProgressCb",
     "_emit",
     "FREE_GOAL_LIMIT",
+    "MEMBERSHIP_ENABLED",
     "QUOTA_STATUSES",
     "_is_member",
     "count_quota_goals",
     "goal_quota_info",
+    "membership_grants",
+    "quota_full_detail",
     "user_day_capacity",
     "occupied_minutes_by_day",
     "apply_goal_priority_order",

@@ -16,7 +16,9 @@ def test_dev_login_and_me(client, auth_header):
     assert resp.status_code == 200
     body = resp.json()
     assert body["id"] > 0
-    assert "goal_quota" in body
+    assert body["is_member"] is False
+    assert body["plans"] == []
+    assert body["goal_quota"]["limit"] == 20
 
 
 def test_dev_login_disabled_when_auth_dev_mode_false(client, monkeypatch):

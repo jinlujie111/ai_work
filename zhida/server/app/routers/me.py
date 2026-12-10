@@ -9,7 +9,14 @@ from ..config import get_settings
 from ..db import get_db
 from ..models import MembershipOrder, User
 from ..timeutil import utc_now
-from ..workflows.plan import FREE_GOAL_LIMIT, _is_member, goal_quota_info, rebalance_user_open_tasks
+from ..workflows.plan import (
+    FREE_GOAL_LIMIT,
+    MEMBERSHIP_ENABLED,
+    _is_member,
+    goal_quota_info,
+    membership_grants,
+    rebalance_user_open_tasks,
+)
 
 router = APIRouter(prefix="/api/me", tags=["me"])
 
@@ -41,14 +48,16 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.membership != "free" and not member:
         user.membership = "free"
         db.commit()
+    active = membership_grants(user)
     quota = goal_quota_info(db, user)
     return {
         "id": user.id,
         "nickname": user.nickname,
-        "membership": user.membership if member else "free",
-        "is_member": member,
+        "membership": user.membership if active else "free",
+        "is_member": active,
+        "membership_enabled": MEMBERSHIP_ENABLED,
         "membership_expires_at": (
-            user.membership_expires_at.isoformat() if user.membership_expires_at else ""
+            user.membership_expires_at.isoformat() if active and user.membership_expires_at else ""
         ),
         "daily_minutes_weekday": user.daily_minutes_weekday,
         "daily_minutes_weekend": user.daily_minutes_weekend,
@@ -57,15 +66,19 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
         "synced_at": utc_now().isoformat() + "Z",
         "goal_quota": quota,
         "free_goal_limit": FREE_GOAL_LIMIT,
-        "plans": [
-            {
-                "id": "month",
-                "label": "月会员",
-                "price": "¥19.9",
-                "desc": f"不限目标数（免费 {FREE_GOAL_LIMIT} 个）· AI 规划 · 动态调整",
-            },
-            {"id": "year", "label": "年会员", "price": "¥99", "desc": "全部高级功能 · 技能无限"},
-        ],
+        "plans": (
+            [
+                {
+                    "id": "month",
+                    "label": "月会员",
+                    "price": "¥19.9",
+                    "desc": f"不限目标数（免费 {FREE_GOAL_LIMIT} 个）· AI 规划 · 动态调整",
+                },
+                {"id": "year", "label": "年会员", "price": "¥99", "desc": "全部高级功能 · 技能无限"},
+            ]
+            if MEMBERSHIP_ENABLED
+            else []
+        ),
     }
 
 
@@ -108,7 +121,9 @@ def activate_membership(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """开发态一键开通会员；正式环境需接微信支付，本接口在 prod / 关闭 AUTH_DEV_MODE 时禁用。"""
+    """开发态一键开通会员。会员功能关闭时一律拒绝。"""
+    if not MEMBERSHIP_ENABLED:
+        raise HTTPException(status_code=403, detail="会员功能已关闭")
     settings = get_settings()
     if not settings.dev_tools_enabled():
         raise HTTPException(status_code=403, detail="dev membership activate disabled")

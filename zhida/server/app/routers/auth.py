@@ -6,6 +6,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..models import User
 from ..schemas import DevLoginIn, TokenOut, WxLoginIn
+from ..workflows.plan_quota import MEMBERSHIP_ENABLED
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -28,7 +29,7 @@ def auth_mode():
         "app_env": settings.app_env,
         "wx_configured": wx_ready,
         "dev_login_enabled": settings.dev_tools_enabled(),
-        "dev_activate_enabled": settings.dev_tools_enabled(),
+        "dev_activate_enabled": settings.dev_tools_enabled() and MEMBERSHIP_ENABLED,
         # 配齐微信后，wx-login 不再接受假 code
         "wx_requires_real_code": wx_ready,
     }

@@ -84,11 +84,9 @@ Page({
         if (pendingGoals.length) parts.push(`待确认 ${pendingGoals.length}`);
         if (!parts.length) parts.push('暂无');
 
-        let quotaLine = '';
         const q = (me && me.goal_quota) || {};
-        if (me && !me.is_member) {
-          quotaLine = `免费 ${q.used || 0}/${q.limit || 5}`;
-        }
+        const limit = q.limit != null ? q.limit : 20;
+        const quotaLine = me ? `目标 ${q.used || 0}/${limit}` : '';
 
         this.setData({
           pendingGoals,

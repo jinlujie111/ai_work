@@ -27,7 +27,7 @@ from .goal_intent import assert_learning_intent, assert_learning_intent_llm
 from .plan_common import ProgressCb, _emit
 from .plan_graph import normalize_modules, reset_plan_graph, run_plan_graph
 from .plan_persist import _apply_skills_skip
-from .plan_quota import FREE_GOAL_LIMIT, goal_quota_info
+from .plan_quota import goal_quota_info, quota_full_detail
 from .plan_serialize import serialize_goal
 
 async def generate_plan_draft(
@@ -85,11 +85,7 @@ async def generate_plan_draft(
     await _emit(on_event, {"event": "progress", "step": "quota", "message": "检查目标名额…"})
     quota = goal_quota_info(db, user)
     if not quota["is_member"] and quota["remaining"] <= 0:
-        raise ValueError(
-            f"免费用户最多保留 {FREE_GOAL_LIMIT} 个目标"
-            "（进行中/暂停/已完成/待确认/已终止均计入）。"
-            "终止或放弃不释放名额；开通会员不限数量。"
-        )
+        raise ValueError(quota_full_detail())
 
     from .goal_dedupe import find_existing_user_goal, reused_goal_payload
 

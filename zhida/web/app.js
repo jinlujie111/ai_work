@@ -403,7 +403,7 @@
         "容量",
         "还可撑免费用户（估）",
         tp.users_remaining_estimate == null ? "—" : num(tp.users_remaining_estimate),
-        `满额约 ${tp.users_capacity_estimate ?? "—"} 人 · 每人 ${tp.free_goal_limit || 5} 目标 ≈ ${
+        `满额约 ${tp.users_capacity_estimate ?? "—"} 人 · 每人 ${tp.free_goal_limit || 20} 目标 ≈ ${
           tp.per_free_user_credits_estimate ?? "—"
         } C`
       ),
@@ -480,7 +480,7 @@
         "P0",
         "免费配额触顶",
         pct(p0.free_quota_capped_rate?.value),
-        `${p0.free_quota_capped_rate?.capped_users || 0} / ${p0.free_quota_capped_rate?.free_users || 0}（上限 ${p0.free_quota_capped_rate?.limit || 5}）`
+        `${p0.free_quota_capped_rate?.capped_users || 0} / ${p0.free_quota_capped_rate?.free_users || 0}（上限 ${p0.free_quota_capped_rate?.limit || 20}）`
       ),
       card(
         "P0",

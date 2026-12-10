@@ -2,9 +2,9 @@ const api = require('../../services/api');
 
 function _freeQuotaLabel(user) {
   const q = user.goal_quota || {};
-  const limit = q.limit != null ? q.limit : user.free_goal_limit || 5;
+  const limit = q.limit != null ? q.limit : user.free_goal_limit || 20;
   const used = q.used != null ? q.used : 0;
-  return `免费 · 目标 ${used}/${limit}`;
+  return `目标 ${used}/${limit}`;
 }
 
 Page({
@@ -41,9 +41,7 @@ Page({
       loggedIn: true,
       user,
       dailyMinutes,
-      memberLabel: user.is_member
-        ? `${user.membership === 'year' ? '年' : '月'}会员`
-        : _freeQuotaLabel(user)
+      memberLabel: _freeQuotaLabel(user)
     });
   },
 
@@ -153,10 +151,6 @@ Page({
 
   onSkills() {
     wx.navigateTo({ url: '/pages/skills/skills' });
-  },
-
-  onMembership() {
-    wx.navigateTo({ url: '/pages/membership/membership' });
   },
 
   onReview() {

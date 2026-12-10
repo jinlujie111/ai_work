@@ -1,12 +1,14 @@
 <view class="page market">
-  <view class="head">
-    <view class="head__title">技能市场</view>
+  <view class="mast">
+    <view class="mast__title">技能市场</view>
+    <view class="mast__sub">选一个，直接排进日历</view>
   </view>
 
   <view class="search">
     <input
       class="search__input"
-      placeholder="搜索技能"
+      placeholder="搜索技能，如 Python、英语"
+      placeholder-class="search__ph"
       value="{{keyword}}"
       bindinput="onSearch"
       confirm-type="search"
@@ -27,46 +29,49 @@
     </view>
   </scroll-view>
 
-  <view class="list" wx:if="{{items.length}}">
+  <view class="sheet" wx:if="{{items.length}}">
     <view
-      class="card {{item.owned ? 'card--owned' : ''}}"
+      class="row tone--{{item.domain}} {{item.owned ? 'row--owned' : ''}}"
       wx:for="{{items}}"
       wx:key="id"
       data-id="{{item.id}}"
       bind:tap="onOpen"
+      hover-class="row--press"
     >
-      <view class="card__top">
-        <view class="card__title">{{item.title}}</view>
-        <text class="card__tag">{{item.domainLabel}}</text>
+      <view class="row__bar"></view>
+      <view class="row__main">
+        <view class="row__title">{{item.title}}</view>
+        <view class="row__ov" wx:if="{{item.overview}}">{{item.overview}}</view>
+        <view class="row__meta">
+          <text>{{item.domainLabel}}</text>
+          <text wx:if="{{item.moduleCount}}"> · {{item.moduleCount}} 阶段</text>
+          <text wx:if="{{item.estimatedDays}}"> · 约 {{item.estimatedDays}} 天</text>
+          <text wx:if="{{item.useCount}}"> · {{item.useCount}} 人选用</text>
+          <text wx:if="{{item.owned}}" class="row__owned"> · 学习中</text>
+        </view>
       </view>
-      <view class="card__meta">
-        <text>{{item.moduleCount}} 阶段</text>
-        <text wx:if="{{item.estimatedDays}}"> · 约 {{item.estimatedDays}} 天</text>
-        <text wx:if="{{item.owned}}" class="card__owned"> · 学习中</text>
-      </view>
-      <view class="card__foot">
-        <text class="card__link">详情</text>
-        <button
-          wx:if="{{item.owned}}"
-          class="card__btn card__btn--ghost"
-          size="mini"
-          data-goal-id="{{item.ownedGoalId}}"
-          data-status="{{item.ownedStatus}}"
-          catch:tap="onOpenOwned"
-        >打开</button>
-        <button
-          wx:else
-          class="card__btn"
-          size="mini"
-          data-id="{{item.id}}"
-          catch:tap="onUse"
-          loading="{{usingId === item.id}}"
-        >选用</button>
-      </view>
+      <view
+        wx:if="{{item.owned}}"
+        class="row__go row__go--quiet"
+        data-goal-id="{{item.ownedGoalId}}"
+        data-status="{{item.ownedStatus}}"
+        catch:tap="onOpenOwned"
+      >打开</view>
+      <view
+        wx:else
+        class="row__go"
+        data-id="{{item.id}}"
+        catch:tap="onUse"
+      >{{usingId === item.id ? '…' : '选用'}}</view>
     </view>
   </view>
 
+  <view class="sheet" wx:elif="{{loading}}">
+    <view class="sk" wx:for="{{skeletons}}" wx:key="*this"></view>
+  </view>
+
   <view class="empty" wx:else>
-    <view class="empty__title">{{loading ? '加载中…' : '暂无技能'}}</view>
+    <view class="empty__title">没有匹配的技能</view>
+    <view class="empty__text">换个词，或切回「全部」</view>
   </view>
 </view>
