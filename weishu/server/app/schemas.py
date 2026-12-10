@@ -11,7 +11,17 @@ from .publish_pack import cards_dir
 
 
 class CreateWorkBody(BaseModel):
-    inspiration: str = Field(..., min_length=2, max_length=2000)
+    mode: str = "inspiration"  # inspiration | random | manual
+    inspiration: str = Field(default="", max_length=2000)
+    title: str = Field(default="", max_length=80)
+    story: str = Field(default="", max_length=8000)
+    topics: list[str] = Field(default_factory=list, max_length=8)
+
+
+class UpdateStoryBody(BaseModel):
+    title: str = Field(default="", max_length=80)
+    story: str = Field(default="", max_length=8000)
+    topics: list[str] = Field(default_factory=list, max_length=8)
 
 
 class RejectBody(BaseModel):
@@ -42,6 +52,7 @@ class WorkOut(BaseModel):
     id: int
     status: str
     inspiration: str
+    source: str = "inspiration"
     title: str
     story: str
     hook: str = ""
@@ -97,6 +108,7 @@ class WorkOut(BaseModel):
             id=work.id,
             status=work.status,
             inspiration=work.inspiration or "",
+            source=getattr(work, "source", None) or "inspiration",
             title=work.title or "",
             story=work.story or "",
             hook=getattr(work, "hook", None) or "",

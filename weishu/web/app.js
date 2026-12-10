@@ -351,6 +351,19 @@
     return wrap;
   }
 
+  function storyEditHtml(w, summary, saveLabel) {
+    return `<details class="story-edit">
+      <summary>${escapeHtml(summary)}</summary>
+      <label class="field"><span>标题</span><input class="edit-title" type="text" maxlength="40" value="${escapeHtml(
+        w.title || ""
+      )}" /></label>
+      <label class="field"><span>正文</span><textarea class="edit-story" rows="8">${escapeHtml(
+        w.story || ""
+      )}</textarea></label>
+      <button type="button" class="ghost" data-act="save-story">${escapeHtml(saveLabel)}</button>
+    </details>`;
+  }
+
   function renderStream(w) {
     const root = $("run-stream");
     const empty = $("stream-empty");
@@ -362,15 +375,26 @@
     const cards = w.cards || [];
     const ready = cards.filter(cardReady).length;
 
-    // 1 inspiration
+    // 1 entry
+    const source = w.source || "inspiration";
+    let entryLabel = "收到灵感";
+    let entryResult = (w.inspiration || "").slice(0, 80);
+    let entryBody = `<pre>${escapeHtml(w.inspiration || "")}</pre>`;
+    if (source === "random") {
+      entryLabel = "随机由头";
+    } else if (source === "manual") {
+      entryLabel = "手工录入";
+      entryResult = (w.title || "未命名").slice(0, 40);
+      entryBody = "";
+    }
     root.appendChild(
       stepEl({
         kind: "auto",
         icon: "1",
-        label: "收到灵感",
+        label: entryLabel,
         meta: `#${w.id}`,
-        result: (w.inspiration || "").slice(0, 80),
-        bodyHtml: `<pre>${escapeHtml(w.inspiration || "")}</pre>`,
+        result: entryResult,
+        bodyHtml: entryBody,
         open: false,
       })
     );
@@ -401,6 +425,7 @@
               <div class="actions">
                 <button type="button" class="primary" data-act="regen-story">仅重写故事</button>
               </div>
+              ${storyEditHtml(w, "改成手工录入", "保存并进入审核")}
             </div>`,
           open: true,
         })
@@ -452,7 +477,9 @@
           result: w.title || "（无标题）",
           bodyHtml: `<div class="story-block"><h3>${escapeHtml(w.title || "")}</h3>${hookLine}<pre>${escapeHtml(
             w.story || ""
-          )}</pre><div class="topics">${topics}</div></div>${approval}`,
+          )}</pre><div class="topics">${topics}</div>${
+            needApprove ? storyEditHtml(w, "手工修改这篇", "保存修改") : ""
+          }</div>${approval}`,
           open:
             needApprove ||
             ["story_approved", "lookbook_generating", "lookbook_ready", "lookbook_failed"].includes(
@@ -657,6 +684,22 @@
             });
           } else if (act === "regen-story") {
             await api(`/api/works/${currentId}/story/regen`, { method: "POST" });
+          } else if (act === "save-story") {
+            const box = btn.closest(".story-edit");
+            const title = ((box && box.querySelector(".edit-title").value) || "").trim();
+            const story = ((box && box.querySelector(".edit-story").value) || "").trim();
+            if (story.length < 40) {
+              alert("故事至少 40 字");
+              return;
+            }
+            if (title.length > 40) {
+              alert("标题不超过 40 字");
+              return;
+            }
+            await api(`/api/works/${currentId}/story`, {
+              method: "POST",
+              body: JSON.stringify({ title, story }),
+            });
           } else if (act === "approve-cards") {
             const cards = (currentWork && currentWork.cards) || [];
             const ready = cards.filter(cardReady).length;
@@ -808,7 +851,7 @@
     $("stream-empty").classList.remove("hidden");
     $("aside-idle").classList.remove("hidden");
     $("aside-body").classList.add("hidden");
-    setRunBadge("idle", "就绪", "写一句灵感，开始一组头条图文");
+    setRunBadge("idle", "就绪", "随机一篇，或自己把故事写进去");
     $("btn-stop").disabled = true;
   }
 
@@ -1232,30 +1275,102 @@
     }
   };
 
+  function setComposerMode(mode) {
+    document.querySelectorAll(".mode-chip").forEach((btn) => {
+      const on = btn.dataset.mode === mode;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    document.querySelectorAll(".composer-panel").forEach((panel) => {
+      panel.classList.toggle("hidden", panel.dataset.panel !== mode);
+    });
+  }
+
+  document.querySelectorAll(".mode-chip").forEach((btn) => {
+    btn.onclick = () => {
+      const mode = btn.dataset.mode || "random";
+      setComposerMode(mode);
+      if (mode === "manual") $("manual-story")?.focus();
+      if (mode === "inspiration") $("inspiration")?.focus();
+    };
+  });
+
+  function ensureToken() {
+    if (!token()) {
+      openTokenDialog();
+      return false;
+    }
+    return true;
+  }
+
+  async function createWork(payload, busyButtons) {
+    if (!ensureToken()) return null;
+    const buttons = (busyButtons || []).filter(Boolean);
+    buttons.forEach((b) => {
+      b.disabled = true;
+    });
+    try {
+      const w = await api("/api/works", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      await openWork(w.id);
+      await loadList();
+      return w;
+    } catch (e) {
+      alert(e.message);
+      return null;
+    } finally {
+      buttons.forEach((b) => {
+        b.disabled = false;
+      });
+    }
+  }
+
+  async function createRandomStory() {
+    await createWork({ mode: "random" }, [$("btn-random"), $("btn-empty-random")]);
+  }
+
+  $("btn-random").onclick = createRandomStory;
+  $("btn-empty-random").onclick = createRandomStory;
+  $("btn-empty-manual").onclick = () => {
+    setComposerMode("manual");
+    $("manual-story")?.focus();
+    $("composer")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+  $("btn-new-work").onclick = () => {
+    closeDrawers();
+    clearWorkbench();
+    setComposerMode("random");
+    $("stream-scroll")?.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  $("btn-manual").onclick = async () => {
+    const title = ($("manual-title").value || "").trim();
+    const story = ($("manual-story").value || "").trim();
+    if (story.length < 40) {
+      alert("故事至少 40 字");
+      return;
+    }
+    if (title.length > 40) {
+      alert("标题不超过 40 字");
+      return;
+    }
+    const w = await createWork({ mode: "manual", title, story }, [$("btn-manual")]);
+    if (w) {
+      $("manual-title").value = "";
+      $("manual-story").value = "";
+    }
+  };
+
   $("btn-create").onclick = async () => {
     const inspiration = $("inspiration").value.trim();
     if (inspiration.length < 2) {
       alert("请先写一句灵感");
       return;
     }
-    if (!token()) {
-      openTokenDialog();
-      return;
-    }
-    try {
-      $("btn-create").disabled = true;
-      const w = await api("/api/works", {
-        method: "POST",
-        body: JSON.stringify({ inspiration }),
-      });
-      $("inspiration").value = "";
-      await openWork(w.id);
-      await loadList();
-    } catch (e) {
-      alert(e.message);
-    } finally {
-      $("btn-create").disabled = false;
-    }
+    const w = await createWork({ mode: "inspiration", inspiration }, [$("btn-create")]);
+    if (w) $("inspiration").value = "";
   };
 
   $("btn-stop").onclick = async () => {

@@ -10,7 +10,15 @@ from ..db import get_db
 from ..models import Work, utcnow
 from .. import prompts as prompt_sys
 from ..image_gen import compose_card_prompt
-from ..schemas import CreateWorkBody, RejectBody, UpdateCardPromptBody, WorkListOut, WorkOut
+from ..schemas import (
+    CreateWorkBody,
+    RejectBody,
+    UpdateCardPromptBody,
+    UpdateStoryBody,
+    WorkListOut,
+    WorkOut,
+)
+from ..story import normalize_manual_story, pick_random_spark
 from ..cards_util import count_failed, count_ready
 from ..job_control import claim_work_status, clear_cancel, maybe_recover_stale, request_cancel
 from ..service import (
@@ -41,22 +49,87 @@ def list_works(db: Session = Depends(get_db), limit: int = 30) -> WorkListOut:
     return WorkListOut(items=[WorkOut.from_orm_work(w) for w in rows])
 
 
+def _apply_manual_story(work: Work, title: str, story: str, topics: list[str] | None) -> None:
+    try:
+        packed = normalize_manual_story(title, story, topics)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    changed = (work.story or "").strip() != packed["story"] or (work.title or "").strip() != packed["title"]
+    work.title = packed["title"]
+    work.story = packed["story"]
+    work.set_topics(packed["topics"])
+    if (work.source or "") == "manual":
+        work.inspiration = packed["story"][:200]
+    if changed or not (work.hook or "").strip():
+        work.hook = (
+            packed["hook"]
+            if (work.source or "") == "manual"
+            else "已手工修改，请按正文审核"
+        )
+    work.error_message = ""
+    work.progress_message = "故事已录入，请审核"
+    work.status = "story_ready"
+
+
 @router.post("", response_model=WorkOut)
 async def create_work(
     body: CreateWorkBody,
     bg: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> WorkOut:
+    mode = (body.mode or "inspiration").strip()
+    if mode == "manual":
+        work = Work(status="draft", source="manual", inspiration="手工录入")
+        _apply_manual_story(work, body.title, body.story, body.topics)
+        db.add(work)
+        db.commit()
+        db.refresh(work)
+        return WorkOut.from_orm_work(work)
+
+    if mode == "random":
+        inspiration = pick_random_spark()
+        source = "random"
+        progress = "已抽到由头，正在写故事…"
+    elif mode == "inspiration":
+        inspiration = body.inspiration.strip()
+        if len(inspiration) < 2:
+            raise HTTPException(400, "请先写一句灵感")
+        source = "inspiration"
+        progress = "已提交，正在生成故事…"
+    else:
+        raise HTTPException(400, "不支持的创建方式")
+
     work = Work(
         status="story_generating",
-        inspiration=body.inspiration.strip(),
-        progress_message="已提交，正在生成故事…",
+        source=source,
+        inspiration=inspiration,
+        progress_message=progress,
     )
     db.add(work)
     db.commit()
     db.refresh(work)
     clear_cancel(work.id)
     bg.add_task(run_generate_story, work.id)
+    return WorkOut.from_orm_work(work)
+
+
+@router.post("/{work_id}/story", response_model=WorkOut)
+def update_story(
+    work_id: int,
+    body: UpdateStoryBody,
+    db: Session = Depends(get_db),
+) -> WorkOut:
+    """审故事前把手稿或生成稿改成自己写的正文。"""
+    work = _get_work(db, work_id)
+    if work.status in {"story_generating", "lookbook_generating", "cards_generating"}:
+        raise HTTPException(400, "正在生成中，请稍候")
+    if work.status not in {"story_ready", "story_failed"}:
+        raise HTTPException(400, "当前状态不可改故事")
+    topics = body.topics if body.topics else work.get_topics()
+    _apply_manual_story(work, body.title, body.story, topics)
+    work.updated_at = utcnow()
+    db.commit()
+    db.refresh(work)
     return WorkOut.from_orm_work(work)
 
 

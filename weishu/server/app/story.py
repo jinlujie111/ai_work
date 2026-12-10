@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import random
 import re
 from typing import Any
 
@@ -238,6 +239,62 @@ def validate_story_payload(
         issues.append("缺少 ending_image（结尾留白画面）")
 
     return issues
+
+
+# 随机一篇时抽一条由头，再交给生成；不是成品故事
+RANDOM_SPARKS = (
+    "小时候爸深夜带回一截甘蔗，当了爸爸后我才懂那晚",
+    "妈妈把剩菜热了三遍，说等我回来再吃",
+    "柜顶铁皮盒里只剩两块发潮的饼干",
+    "凌晨三点，老爸的语音说水果到了，让我下楼拿",
+    "搬家时翻出小学的旧饭盒，盖子还是弯的",
+    "下雨天，奶奶把我的布鞋塞进灶膛边烤",
+    "爸把电视音量拧到几乎听不见，说怕吵醒我",
+    "过年那晚，妈妈把压岁钱又塞回我枕头下",
+    "工位上忽然想起小时候竹床的吱呀声",
+    "门口的灯一直亮着，像很多年前等我放学",
+    "弟弟把我小时候的拖鞋洗了，晾在阳台",
+    "菜市场收摊，爸还在挑那袋最便宜的苹果",
+    "出差前一晚，妈妈把切好的水果装进我的包",
+    "旧闹钟响了，爸已经在厨房把粥熬上",
+)
+
+
+def pick_random_spark() -> str:
+    return random.choice(RANDOM_SPARKS)
+
+
+def normalize_manual_story(
+    title: str,
+    story: str,
+    topics: list[str] | None = None,
+) -> dict[str, Any]:
+    """手工录入：不走钩子机器验收，只卡住空稿和超长。"""
+    story = (story or "").replace("\r\n", "\n").strip()
+    if len(story) < 40:
+        raise ValueError("故事至少 40 字")
+    if len(story) > 4000:
+        raise ValueError("故事不超过 4000 字")
+    title = (title or "").strip()
+    if not title:
+        first = story.split("\n", 1)[0].strip()
+        title = first[:20] or "未命名"
+    if len(title) > 40:
+        raise ValueError("标题不超过 40 字")
+    clean_topics: list[str] = []
+    for raw in topics or []:
+        item = str(raw).strip().lstrip("#")
+        if not item:
+            continue
+        clean_topics.append(item[:24])
+        if len(clean_topics) >= 6:
+            break
+    return {
+        "title": title,
+        "story": story,
+        "topics": clean_topics,
+        "hook": "手工录入，待人工审核",
+    }
 
 
 def _parse_story_data(data: dict[str, Any]) -> dict[str, Any]:

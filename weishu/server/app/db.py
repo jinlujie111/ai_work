@@ -36,6 +36,13 @@ def init_db() -> None:
                 conn.execute(text("ALTER TABLE works ADD COLUMN characters TEXT DEFAULT ''"))
             if "hook" not in names:
                 conn.execute(text("ALTER TABLE works ADD COLUMN hook VARCHAR(300) DEFAULT ''"))
+            if "source" not in names:
+                conn.execute(
+                    text(
+                        "ALTER TABLE works ADD COLUMN source VARCHAR(16) "
+                        "DEFAULT 'inspiration'"
+                    )
+                )
 
 
 def get_db() -> Generator[Session, None, None]:

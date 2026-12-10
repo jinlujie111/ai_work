@@ -24,6 +24,8 @@ class Work(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     status: Mapped[str] = mapped_column(String(32), default="draft", index=True)
     inspiration: Mapped[str] = mapped_column(Text, default="")
+    # inspiration | random | manual
+    source: Mapped[str] = mapped_column(String(16), default="inspiration")
     title: Mapped[str] = mapped_column(String(200), default="")
     story: Mapped[str] = mapped_column(Text, default="")
     # 编辑用共鸣钩子（不进发布正文）；故事验收强制非空

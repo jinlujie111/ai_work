@@ -44,6 +44,7 @@
         </div>
       </div>
       <div class="rail-section">
+        <button type="button" id="btn-new-work" class="rail-new">新作品</button>
         <div class="rail-label">作品队列</div>
         <ul id="work-list" class="queue"></ul>
         <p id="list-empty" class="rail-empty">还没有作品</p>
@@ -60,7 +61,7 @@
           <span class="run-dot" aria-hidden="true"></span>
           <div>
             <strong id="run-title">就绪</strong>
-            <span id="run-sub">写一句灵感，开始一组头条/抖音图文</span>
+            <span id="run-sub">随机一篇，或自己把故事写进去</span>
           </div>
         </div>
         <div class="stream-top-actions">
@@ -73,15 +74,41 @@
       <div class="stream-scroll" id="stream-scroll">
         <div id="stream-empty" class="stream-empty">
           <h1>今日一篇</h1>
-          <p>输入灵感 → 审故事 → 分镜出图 → 复制发头条/抖音。左侧队列，右侧成片。</p>
+          <p>点进来之后，可以随机出一篇小故事，也可以自己写进去。审过后再分镜、发出。</p>
+          <div class="empty-actions">
+            <button type="button" id="btn-empty-random" class="primary">随机生成一个小故事</button>
+            <button type="button" id="btn-empty-manual" class="ghost">手工录入</button>
+          </div>
         </div>
         <div id="run-stream" class="run-stream hidden" aria-live="polite"></div>
       </div>
 
-      <footer class="composer">
-        <label class="sr-only" for="inspiration">灵感</label>
-        <textarea id="inspiration" rows="2" placeholder="例：小时候爸深夜带回甘蔗，当了爸爸后我才懂…"></textarea>
-        <button type="button" id="btn-create" class="primary">生成故事</button>
+      <footer class="composer" id="composer">
+        <div class="composer-modes" role="tablist" aria-label="写故事方式">
+          <button type="button" class="mode-chip active" data-mode="random" role="tab" aria-selected="true">随机生成</button>
+          <button type="button" class="mode-chip" data-mode="manual" role="tab" aria-selected="false">手工录入</button>
+          <button type="button" class="mode-chip" data-mode="inspiration" role="tab" aria-selected="false">按灵感</button>
+        </div>
+        <div class="composer-panel" data-panel="random">
+          <p class="composer-hint">从亲情、怀旧日常里抽一个由头，写成一篇小故事。每次一篇。</p>
+          <button type="button" id="btn-random" class="primary">随机生成一个小故事</button>
+        </div>
+        <div class="composer-panel hidden" data-panel="manual">
+          <label class="field">
+            <span>标题（可空）</span>
+            <input id="manual-title" type="text" maxlength="40" placeholder="不填就用正文第一句" />
+          </label>
+          <label class="field">
+            <span>故事正文</span>
+            <textarea id="manual-story" rows="6" placeholder="把小故事贴在这里，至少 40 字…"></textarea>
+          </label>
+          <button type="button" id="btn-manual" class="primary">录入并进入审核</button>
+        </div>
+        <div class="composer-panel hidden" data-panel="inspiration">
+          <label class="sr-only" for="inspiration">灵感</label>
+          <textarea id="inspiration" rows="2" placeholder="例：小时候爸深夜带回甘蔗，当了爸爸后我才懂…"></textarea>
+          <button type="button" id="btn-create" class="primary">生成故事</button>
+        </div>
       </footer>
     </section>
 
@@ -209,6 +236,6 @@
   <!-- 兼容旧脚本若仍引用 token-dialog -->
   <dialog id="token-dialog" hidden></dialog>
 
-  <script src="./app.js?v=20261209-story-hook"></script>
+  <script src="./app.js?v=20261210-story-entry"></script>
 </body>
 </html>

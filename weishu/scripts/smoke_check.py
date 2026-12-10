@@ -280,6 +280,27 @@ def main() -> None:
     assert any("钩子" in x or "鸡汤" in x for x in weak_title), weak_title
     print("story hook validate ok")
 
+    from app.story import RANDOM_SPARKS, normalize_manual_story, pick_random_spark
+
+    spark = pick_random_spark()
+    assert spark in RANDOM_SPARKS
+    assert len(set(RANDOM_SPARKS)) == len(RANDOM_SPARKS)
+    try:
+        normalize_manual_story("", "太短", [])
+        raise AssertionError("short manual story should fail")
+    except ValueError as exc:
+        assert "40" in str(exc)
+    packed = normalize_manual_story("", "夜" * 40, ["亲情", "", "#旧时光"])
+    assert packed["title"]
+    assert len(packed["story"]) == 40
+    assert packed["topics"] == ["亲情", "旧时光"]
+    try:
+        normalize_manual_story("标" * 41, "夜" * 40, [])
+        raise AssertionError("long title should fail")
+    except ValueError as exc:
+        assert "40" in str(exc)
+    print("manual story normalize ok")
+
     print("ALL SMOKE CHECKS PASSED")
 
 
