@@ -10,6 +10,11 @@ logger = logging.getLogger("weishu.compose")
 
 _FONTS_DIR = Path(__file__).resolve().parent / "fonts"
 _LEADING_PUNCTUATION = set("，。、；：！？,.;:!?）》」』】])}…—")
+# 不宜落在行首的方位/后缀；断行时并入上一行
+_STICKY_LINE_START = set("里上下中边面头尾着了过吗呢吧啊呀")
+# 不宜落在行尾的介词/连动；尽量提前断开
+_WEAK_LINE_END = set("往把被从在给向对和与并再又")
+_SOFT_BREAK_AFTER = set("，。、；：！？,.;:!?…—的了着呢吗吧啊呀")
 _MARK_RE = re.compile(r"\*\*(.+?)\*\*")
 
 # 样例：黑字 + 暗红关键词（可带下划线）+ 暖纸底
@@ -73,45 +78,31 @@ def _font_renders_cjk(font: ImageFont.ImageFont) -> bool:
 
 
 def load_cjk_font(size: int) -> ImageFont.FreeTypeFont:
-    """对外：加载可用中文字体（项目内优先）。"""
+    """对外：加载霞鹜文楷（唯一旁白字体）。"""
     return _load_handwriting_font(size)
 
 
 def _load_handwriting_font(size: int) -> ImageFont.FreeTypeFont:
-    """优先项目内手写/楷体；找不到可用字体直接报错，避免画出横线残影。"""
+    """只使用霞鹜文楷；缺文件或无法渲染中文直接报错，禁止回退到其它字体。"""
     candidates = [
-        str(_FONTS_DIR / "LXGWWenKai-Regular.ttf"),
-        str(_FONTS_DIR / "LXGWWenKai-Medium.ttf"),
-        str(_FONTS_DIR / "MaShanZheng-Regular.ttf"),
-        str(_FONTS_DIR / "ZhiMangXing-Regular.ttf"),
-        str(_FONTS_DIR / "LongCang-Regular.ttf"),
-        str(_FONTS_DIR / "simkai.ttf"),
-        str(_FONTS_DIR / "simhei.ttf"),
-        str(_FONTS_DIR / "NotoSansSC-Regular.otf"),
-        str(_FONTS_DIR / "NotoSansCJKsc-Regular.otf"),
-        "C:/Windows/Fonts/simkai.ttf",
-        "C:/Windows/Fonts/STKAITI.TTF",
-        "C:/Windows/Fonts/simhei.ttf",
-        "C:/Windows/Fonts/msyh.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        "/System/Library/Fonts/PingFang.ttc",
+        _FONTS_DIR / "LXGWWenKai-Regular.ttf",
+        _FONTS_DIR / "LXGWWenKai-Medium.ttf",
     ]
+    last_err: Exception | None = None
     for path in candidates:
         try:
-            if not Path(path).exists():
+            if not path.exists():
                 continue
-            font = ImageFont.truetype(path, size)
+            font = ImageFont.truetype(str(path), size)
             if _font_renders_cjk(font):
                 return font
-            logger.warning("font cannot render CJK, skip: %s", path)
+            logger.warning("霞鹜文楷无法渲染中文，skip: %s", path)
         except OSError as exc:
-            logger.warning("font load failed %s: %s", path, exc)
+            last_err = exc
+            logger.warning("霞鹜文楷加载失败 %s: %s", path, exc)
+    detail = f"（{last_err}）" if last_err else ""
     raise RuntimeError(
-        f"未找到可用中文字体，无法压旁白。请将 LXGWWenKai-Regular.ttf 放到 {_FONTS_DIR}"
+        f"必须使用霞鹜文楷压旁白，未找到可用文件。请将 LXGWWenKai-Regular.ttf 放到 {_FONTS_DIR}{detail}"
     )
 
 
@@ -198,12 +189,32 @@ def _trim_line_flags(line: str, lf: list[bool]) -> tuple[str, list[bool]]:
     return line, lf
 
 
+def _pick_wrap_cut(buf: str, max_chars: int) -> int:
+    """在接近行宽处选语义断点，避免「包/里」「往/我」这类拆法。"""
+    hard = min(len(buf), max_chars)
+    if hard <= 0:
+        return len(buf)
+    # 1) 标点 / 语气助词
+    for j in range(hard - 1, max(0, hard - 8), -1):
+        if buf[j] in _SOFT_BREAK_AFTER:
+            return j + 1
+    # 2) 方位收尾（包里 / 柜上）比卡在动词「塞」更自然
+    for j in range(hard - 1, max(0, hard - 5), -1):
+        if buf[j] in "里上下中":
+            return j + 1
+    cut = hard
+    # 3) 行尾落在弱断开词上则再往前找
+    while cut > max(1, hard - 4) and buf[cut - 1] in _WEAK_LINE_END:
+        cut -= 1
+    return max(1, cut)
+
+
 def _wrap_caption_flags(
     plain: str,
     flags: list[bool],
     max_chars_per_line: int,
 ) -> list[tuple[str, list[bool]]]:
-    """按字数换行，保留每字是否标红；行首标点粘回上一行。"""
+    """按字数换行，保留每字是否标红；语义断行 + 行首标点粘回上一行。"""
     if len(flags) < len(plain):
         flags = list(flags) + [False] * (len(plain) - len(flags))
 
@@ -212,6 +223,8 @@ def _wrap_caption_flags(
     buf_f: list[bool] = []
     i = 0
     n = len(plain)
+    # 允许略超 1～2 字，把「里/上」粘在上一行
+    soft_max = max_chars_per_line + 2
     while i < n:
         ch = plain[i]
         fl = flags[i]
@@ -225,11 +238,20 @@ def _wrap_caption_flags(
         buf += ch
         buf_f.append(fl)
         if len(buf) >= max_chars_per_line:
-            cut = len(buf)
-            for j in range(len(buf) - 1, max(0, len(buf) - 6), -1):
-                if buf[j] in "，。、；：！？,.;:!?…— ":
-                    cut = j + 1
-                    break
+            # 若刚好卡在「包|里」，把后缀并进本行（不超过 soft_max）
+            while (
+                i + 1 < n
+                and len(buf) < soft_max
+                and plain[i + 1] in _STICKY_LINE_START
+                and plain[i + 1] != "\n"
+            ):
+                i += 1
+                buf += plain[i]
+                buf_f.append(flags[i])
+            cut = _pick_wrap_cut(buf, max_chars_per_line)
+            # 切开后若下一行会以 sticky 开头，尽量再多吃
+            while cut < len(buf) and cut < soft_max and buf[cut] in _STICKY_LINE_START:
+                cut += 1
             lines.append((buf[:cut], buf_f[:cut]))
             buf = buf[cut:]
             buf_f = buf_f[cut:]
@@ -249,6 +271,14 @@ def _wrap_caption_flags(
             line, lf = _trim_line_flags(line[1:], lf[1:])
             if not line:
                 continue
+        # 行首 sticky 粘回上一行（如误断成「里塞…」）
+        if fixed and line[0] in _STICKY_LINE_START:
+            prev_t, prev_f = fixed[-1]
+            if len(prev_t) < soft_max:
+                fixed[-1] = (prev_t + line[0], prev_f + [lf[0]])
+                line, lf = _trim_line_flags(line[1:], lf[1:])
+                if not line:
+                    continue
         fixed.append((line, lf))
     return fixed
 
@@ -257,36 +287,66 @@ def _layout_caption(
     lines: list[str],
     *,
     canvas_w: int,
+    canvas_h: int,
     draw: ImageDraw.ImageDraw,
-) -> tuple[ImageFont.FreeTypeFont, int, int, int]:
-    """返回字体、字号、行距、文字区高度。"""
+) -> tuple[ImageFont.FreeTypeFont, int, int, int, int]:
+    """返回字体、字号、行距、文字区高度、左右边距。文楷大字，字区约 1/3。"""
     count = len(lines)
+    # 字区压到约 1/3：字号略收，行距仍透气
     if count <= 2:
-        font_size = 64
+        font_size = 96
     elif count == 3:
-        font_size = 58
+        font_size = 88
     elif count == 4:
-        font_size = 52
+        font_size = 80
     elif count <= 6:
-        font_size = 46
+        font_size = 70
     else:
-        font_size = 40
+        font_size = 60
 
-    side_pad = int(canvas_w * 0.085)
+    side_pad = int(canvas_w * 0.06)
     max_text_w = canvas_w - side_pad * 2
     font = _load_handwriting_font(font_size)
-    while font_size > 34:
+    # 先保证不超宽
+    while font_size > 50:
         widest = max(draw.textbbox((0, 0), line, font=font)[2] for line in lines)
         if widest <= max_text_w:
             break
         font_size -= 2
         font = _load_handwriting_font(font_size)
+    # 再适度放大，但别把字区撑破
+    while font_size < 96:
+        trial = font_size + 2
+        trial_font = _load_handwriting_font(trial)
+        widest = max(draw.textbbox((0, 0), line, font=trial_font)[2] for line in lines)
+        if widest > max_text_w:
+            break
+        font_size = trial
+        font = trial_font
 
-    line_gap = int(font_size * 0.28)
+    line_gap = int(font_size * 0.4)
     block_h = (font_size + line_gap) * count - line_gap
-    pad_y = max(28, int(font_size * 0.5))
-    text_area_h = min(max(block_h + pad_y * 2, 220), 360)
-    return font, font_size, line_gap, text_area_h
+    pad_top = max(26, int(font_size * 0.26))
+    pad_bottom = max(20, int(font_size * 0.2))
+    need_h = block_h + pad_top + pad_bottom
+    # 上区目标 ≤36%，给下半图更多高度
+    text_area_h = min(max(need_h, 240), int(canvas_h * 0.36))
+    if need_h > text_area_h and font_size > 50:
+        while font_size > 50:
+            line_gap = int(font_size * 0.36)
+            block_h = (font_size + line_gap) * count - line_gap
+            pad_top = max(22, int(font_size * 0.22))
+            pad_bottom = max(16, int(font_size * 0.16))
+            if block_h + pad_top + pad_bottom <= text_area_h:
+                break
+            font_size -= 2
+            font = _load_handwriting_font(font_size)
+        line_gap = int(font_size * 0.36)
+        block_h = (font_size + line_gap) * count - line_gap
+        pad_top = max(22, int(font_size * 0.22))
+        pad_bottom = max(16, int(font_size * 0.16))
+        text_area_h = min(max(block_h + pad_top + pad_bottom, 240), int(canvas_h * 0.36))
+    return font, font_size, line_gap, text_area_h, side_pad
 
 
 def _draw_line_spans(
@@ -320,15 +380,187 @@ def _draw_line_spans(
         i = j
 
 
+def _trim_illustration_margins(img: Image.Image) -> Image.Image:
+    """裁掉四周纸色留白与外框线，让下半区 cover 后左右贴边。"""
+    rgb = img.convert("RGB")
+    w, h = rgb.size
+    if w < 32 or h < 32:
+        return rgb
+
+    def _luma(px: tuple[int, int, int]) -> float:
+        return (px[0] + px[1] + px[2]) / 3.0
+
+    # 全列/行统计深色占比（不要只采 step 网格，否则奇数边框线会被漏掉）
+    sample = 2
+    col_dark = [0.0] * w
+    row_dark = [0.0] * h
+    col_n = max(1, (h + sample - 1) // sample)
+    row_n = max(1, (w + sample - 1) // sample)
+    for y in range(0, h, sample):
+        for x in range(w):
+            if _luma(rgb.getpixel((x, y))) < 95:
+                col_dark[x] += 1.0
+    for x in range(0, w, sample):
+        for y in range(h):
+            if _luma(rgb.getpixel((x, y))) < 95:
+                row_dark[y] += 1.0
+    for x in range(w):
+        col_dark[x] /= col_n
+    for y in range(h):
+        row_dark[y] /= row_n
+
+    def _skip_border_cluster(
+        dens: list[float],
+        *,
+        start_thresh: float,
+        keep_thresh: float,
+        reverse: bool = False,
+        max_span: int,
+        gap: int,
+    ) -> int | None:
+        """找到外框深线，并跳过紧贴的双层/三重描边，落到画内。"""
+        n = len(dens)
+        idxs = range(n - 1, -1, -1) if reverse else range(n)
+        start = None
+        for i in idxs:
+            if dens[i] >= start_thresh:
+                start = i
+                break
+        if start is None:
+            return None
+        i = start
+        span = 0
+        while 0 <= i < n and span < max_span:
+            if dens[i] >= keep_thresh:
+                i = i - 1 if reverse else i + 1
+                span += 1
+                continue
+            look = 0
+            j = i
+            found = False
+            while 0 <= j < n and look < gap:
+                if dens[j] >= keep_thresh:
+                    found = True
+                    break
+                j = j - 1 if reverse else j + 1
+                look += 1
+            if not found:
+                break
+            i = j
+            span += look
+        if reverse:
+            return max(0, i)
+        return min(n - 1, i)
+
+    # 外框通常很窄；限制吞边宽度，避免把门洞竖线裁掉
+    edge_span = max(16, min(w, h) // 36)
+    edge_gap = max(3, min(w, h) // 160)
+    left = _skip_border_cluster(
+        col_dark,
+        start_thresh=0.28,
+        keep_thresh=0.14,
+        reverse=False,
+        max_span=edge_span,
+        gap=edge_gap,
+    )
+    right = _skip_border_cluster(
+        col_dark,
+        start_thresh=0.28,
+        keep_thresh=0.14,
+        reverse=True,
+        max_span=edge_span,
+        gap=edge_gap,
+    )
+    top = _skip_border_cluster(
+        row_dark,
+        start_thresh=0.16,
+        keep_thresh=0.12,
+        reverse=False,
+        max_span=edge_span,
+        gap=edge_gap,
+    )
+    bottom = _skip_border_cluster(
+        row_dark,
+        start_thresh=0.16,
+        keep_thresh=0.12,
+        reverse=True,
+        max_span=edge_span,
+        gap=edge_gap,
+    )
+
+    # 回退：非纸色密度（无清晰外框时）
+    if left is None or right is None or top is None or bottom is None or right - left < w * 0.35:
+        corners = [
+            rgb.getpixel((2, 2)),
+            rgb.getpixel((w - 3, 2)),
+            rgb.getpixel((2, h - 3)),
+            rgb.getpixel((w - 3, h - 3)),
+        ]
+        pr = sum(c[0] for c in corners) // 4
+        pg = sum(c[1] for c in corners) // 4
+        pb = sum(c[2] for c in corners) // 4
+
+        def _is_paper(px: tuple[int, int, int]) -> bool:
+            return (
+                abs(px[0] - pr) <= 22
+                and abs(px[1] - pg) <= 22
+                and abs(px[2] - pb) <= 22
+                and min(px) >= 200
+            )
+
+        row_hits = [0] * h
+        col_hits = [0] * w
+        row_samples = [0] * h
+        col_samples = [0] * w
+        for y in range(0, h, 3):
+            for x in range(0, w, 3):
+                row_samples[y] += 1
+                col_samples[x] += 1
+                if not _is_paper(rgb.getpixel((x, y))):
+                    row_hits[y] += 1
+                    col_hits[x] += 1
+
+        def _first_content(hits: list[int], samples: list[int], reverse: bool = False) -> int | None:
+            idxs = range(len(hits) - 1, -1, -1) if reverse else range(len(hits))
+            for i in idxs:
+                s = samples[i]
+                if s > 0 and hits[i] / s >= 0.12:
+                    return i
+            return None
+
+        top = _first_content(row_hits, row_samples, False)
+        bottom = _first_content(row_hits, row_samples, True)
+        left = _first_content(col_hits, col_samples, False)
+        right = _first_content(col_hits, col_samples, True)
+
+    if top is None or bottom is None or left is None or right is None:
+        return rgb
+    if bottom <= top or right <= left:
+        return rgb
+
+    # 再略向内收 1～2px，避免残线
+    inset = max(2, min(w, h) // 200)
+    left = min(left + inset, right - 8)
+    top = min(top + inset, bottom - 8)
+    right = max(right - inset, left + 8)
+    bottom = max(bottom - inset, top + 8)
+    cw, ch = right - left + 1, bottom - top + 1
+    if cw * ch < w * h * 0.16:
+        return rgb
+    if cw >= int(w * 0.97) and ch >= int(h * 0.97):
+        return rgb
+    return rgb.crop((left, top, right + 1, bottom + 1))
+
+
 def compose_caption(
     src: Path,
     dest: Path,
     caption: str,
     *,
-    max_chars_per_line: int = 13,
+    max_chars_per_line: int = 12,
 ) -> Path:
-    """上字下图：上方旁白（黑字+暗红关键词），下方插画。暖纸底，无横线残影。"""
-    img = Image.open(src).convert("RGB")
+    """上字下图：手写体大字居中；下半插画去留白后 cover 铺满。"""
+    img = _trim_illustration_margins(Image.open(src).convert("RGB"))
     iw, ih = img.size
 
     canvas_w = 1080
@@ -346,20 +578,24 @@ def compose_caption(
     text_area_h = 0
     if wrapped:
         line_texts = [t for t, _ in wrapped]
-        font, font_size, line_gap, text_area_h = _layout_caption(
+        font, font_size, line_gap, text_area_h, side_pad = _layout_caption(
             line_texts,
             canvas_w=canvas_w,
+            canvas_h=canvas_h,
             draw=draw,
         )
         line_h = font.size + line_gap
         block_h = line_h * len(wrapped) - line_gap
+        # 垂直居中，上下留白均匀
         y = max(24, (text_area_h - block_h) // 2)
-        side_pad = int(canvas_w * 0.085)
+        max_text_w = canvas_w - side_pad * 2
 
         for line, lf in wrapped:
+            line_w = draw.textbbox((0, 0), line, font=font)[2]
+            x = side_pad + max(0, (max_text_w - line_w) // 2)
             _draw_line_spans(
                 draw,
-                x=side_pad,
+                x=x,
                 y=y,
                 line=line,
                 flags=lf,
@@ -368,13 +604,18 @@ def compose_caption(
             )
             y += line_h
 
-    img_area_h = canvas_h - text_area_h
-    scale = min(canvas_w / iw, img_area_h / ih)
-    nw, nh = max(1, int(iw * scale)), max(1, int(ih * scale))
+    # 下半插画：cover 铺满整区；略放大裁掉画内奶油色墙边，避免仍像「浮卡」
+    img_area_h = max(1, canvas_h - text_area_h)
+    scale = max(canvas_w / float(iw), img_area_h / float(ih)) * 1.1
+    nw = max(1, int(round(iw * scale)))
+    nh = max(1, int(round(ih * scale)))
     resized = img.resize((nw, nh), Image.Resampling.LANCZOS)
-    ox = (canvas_w - nw) // 2
-    oy = text_area_h + (img_area_h - nh) // 2
-    canvas.paste(resized, (ox, oy))
+    left = max(0, (nw - canvas_w) // 2)
+    top = max(0, (nh - img_area_h) // 2)
+    resized = resized.crop((left, top, left + canvas_w, top + img_area_h))
+    if resized.size != (canvas_w, img_area_h):
+        resized = resized.resize((canvas_w, img_area_h), Image.Resampling.LANCZOS)
+    canvas.paste(resized, (0, text_area_h))
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(dest, format="JPEG", quality=92)
