@@ -309,7 +309,12 @@
     } else if (s === "lookbook_ready") {
       setRunBadge("needs", "1 件事在等你", "审定妆：确认人物外观后再出分镜");
     } else if (s === "lookbook_failed") {
-      setRunBadge("failed", "定妆失败", w.error_message || "可重画定妆或打回故事");
+      const splitStuck = !(w.characters || "").trim() && !w.lookbook_url;
+      setRunBadge(
+        "failed",
+        splitStuck ? "拆分镜失败" : "定妆失败",
+        w.error_message || (splitStuck ? "可重新拆分镜或打回故事" : "可重画定妆或打回故事")
+      );
     } else if (s === "cards_generating" || s === "story_approved") {
       const cards = w.cards || [];
       const ready = cards.filter(cardReady).length;
@@ -517,8 +522,20 @@
           ? `<img class="lookbook-img" src="${lbSrc}" alt="定妆图" />`
           : `<div class="ph">定妆图缺失</div>`;
         const chars = escapeHtml(w.characters || "（无定妆文案）");
+        const splitStuck = s === "lookbook_failed" && !(w.characters || "").trim() && !w.lookbook_url;
         const approval = needLookbook
-          ? `<div class="approval">
+          ? splitStuck
+            ? `<div class="approval">
+              <h4>拆分镜失败 · 还没到定妆</h4>
+              <p><strong>要做什么</strong>：这次停在分镜文案（常见是首卡旁白没过验收），人物定妆还没写出来。<br/>
+              <strong>影响</strong>：现在重画定妆没有对象，确认出图也会被拦住。<br/>
+              <strong>凭什么</strong>：上方失败原因。重新拆分镜会再写一遍分镜和定妆；不满意这篇就打回故事。</p>
+              <div class="actions">
+                <button type="button" class="primary" data-act="regen-cards">重新拆分镜</button>
+                <button type="button" class="danger" data-act="reject-story">打回故事</button>
+              </div>
+            </div>`
+            : `<div class="approval">
               <h4>${s === "lookbook_failed" ? "定妆失败 · 可重试" : "定妆待审"}</h4>
               <p><strong>要做什么</strong>：确认全员人物五官/发型/服装是否可用。<br/>
               <strong>影响</strong>：确认后按此定妆 + 滑动窗口参考出全部分镜。<br/>
@@ -537,7 +554,7 @@
             stepEl({
               kind: s === "lookbook_failed" ? "failed" : "needs",
               icon: s === "lookbook_failed" ? "!" : "?",
-              label: s === "lookbook_failed" ? "定妆失败" : "定妆待审",
+              label: splitStuck ? "拆分镜失败" : s === "lookbook_failed" ? "定妆失败" : "定妆待审",
               meta: needLookbook ? "等你" : statusLabel(s),
               result: w.progress_message || "",
               bodyHtml: `<div class="lookbook-block">${img}<pre class="lookbook-chars">${chars}</pre></div>${approval}`,

@@ -260,7 +260,10 @@ async def regen_lookbook(
     }:
         raise HTTPException(400, f"当前状态不可重画定妆: {work.status}")
     if not (work.characters or "").strip():
-        raise HTTPException(400, "缺少人物定妆描述")
+        raise HTTPException(
+            400,
+            "还没有人物定妆描述：上次停在拆分镜，定妆图还没生成。请重新拆分镜，或打回故事。",
+        )
     from_status = work.status
     if not claim_work_status(
         db,
