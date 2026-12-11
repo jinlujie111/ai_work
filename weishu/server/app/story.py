@@ -132,28 +132,32 @@ SPLIT_SYSTEM = """你是图文分镜编剧。把已审定的故事拆成手机�
 你只写：人物定妆 + 每镜的具体场景与动作情绪（中文）。
 
 要求：
-1. 卡片数量在给定上下限之间（含）；优先 12～14 张，非必要不要顶到上限（输出过长会被截断）。
+1. 卡片数量（硬性）：必须正好等于给定张数（默认 12）；不要多也不要少。
 2. characters：一条定妆串，全组复用。必须写清每人：称呼｜年龄段｜发型发色｜脸型体型｜上衣颜色款式｜裤子/裙子｜标志道具。
    - 当代「父亲」默认中年（约 45～55），短发微白即可，禁止白发苍苍、驼背老翁。
    - 「我」若成年：定妆称呼统一用「成年我」（勿写成年儿子）；童年闪回用「童年我」，两套写清，勿混用。
    - 例：父亲｜约50｜短寸微白｜圆脸｜旧蓝夹克灰裤；成年我｜约28｜短黑发｜灰T恤；童年我｜约8｜黑发微翘｜白背心短裤。
    - 分镜「本镜仅出现」里的称呼必须与 characters 定妆称呼一致（可用别名：爸爸=父亲，但优先写定妆原名）。
 3. caption：1～2 句旁白（极少 3 句），口语、具体、有情绪；像回忆口述，不要长段落。
-   - 禁止鸡汤说教口号；前几镜抛日常异常；中段可闪回。
+   - 禁止鸡汤说教口号。
+   - 第 1 张（硬性）：抛日常异常/事故钩子（物件+反常动作），字少冲击大；禁止开场抒情或环境描写。
+     正例：「凌晨一点，我妈往我包里塞切好的**水果**。」；反例：「那是一个平常的夜晚。」
+   - 第 2～3 张把「怎么回事」说清；中段可闪回一次；倒数第二张可只留感官余韵。
    - 关键词标红（硬性）：每张用 **词** 包住 2～4 处「具体物件/动作/感官词」（如 **切洋葱**、**创可贴**、**铁皮盒**）；
      只包词不包整句；勿滥用；无物件时可标关键动词短语（如 **还留着**）。后期压字会暗红+下划线。
    - 最后一张 caption（硬性）：须以共鸣疑问句收尾（带「？」），问具体物件/画面，勾评论区续写；
      正例：「门口的**灯**还亮着。你家那盏，还**亮着**吗？」；
-     反例：「你呢？」「你会懂吗？」「请珍惜父母」。倒数第二张可只留感官余韵。
+     反例：「你呢？」「你会懂吗？」「请珍惜父母」。
 4. image_prompt（只写场景内容，中文一句，约 40～100 字）：
    必须写清：谁（必须用定妆称呼）+ 一个主动作姿态 + 具体地点与关键道具 + 光线时间（清晨/傍晚/室内灯等）。
    - 句首用「本镜仅出现：A」或「本镜仅出现：A、B」点名出场者；称呼与 characters 一致；未点名者本镜不要出现。
+   - 构图（硬性）：有人物时必须写「中近景胸像」或「半身特写」，人物头肩贴近镜头、占画面大半；禁止「远景/全景/全身站在远处」。
    - 必须匹配 caption 空间（说公司就画办公室/工位，说柜子就画柜橱，勿改成无关精装客厅）。
-   - 道具≤3；末镜可空镜/背影/静物（静物写「本镜仅出现：无人物」）。
+   - 道具≤3；末镜可空镜/背影/静物（静物写「本镜仅出现：无人物」+「物件特写」）。
    - 禁止空词：温馨/感人/好看/氛围感/亲情满满。
    - 禁止写画风技法词（水彩/排线/二次元等）——画风由系统另加。
-   - 正例：「本镜仅出现：成年我、主管。成年我穿灰T恤坐在工位，主管站在身后轻按肩膀，室内日光灯」
-5. 穿插 2～4 张静物/空镜（铁皮盒、柜顶、饼干袋、竹床、院门、门缝暖光等）。
+   - 正例：「本镜仅出现：成年我。中近景胸像，成年我穿灰夹克双手握方向盘，副驾视角看他疲惫侧脸，车内顶灯」
+5. 穿插 1～2 张静物/空镜特写（铁皮盒、柜顶、饼干袋、门缝暖光等）；人物镜为主。
 6. 只输出 JSON：
 {
   "characters": "…",
@@ -234,6 +238,53 @@ def validate_resonance_question(text: str, *, label: str = "结尾") -> list[str
         r"(还|哪|什么|谁).{0,12}[？?]", t
     ):
         issues.append(f"{label}疑问句宜落到具体物件或画面")
+    return issues
+
+
+_SOFT_OPENERS = (
+    "那是",
+    "记得",
+    "有一天",
+    "曾经",
+    "很多年前",
+    "时光",
+    "岁月",
+    "温暖的",
+    "平常的",
+)
+
+
+def validate_opening_caption(text: str) -> list[str]:
+    """首卡：要有具体物件/动作冲击，禁止软开场。"""
+    from .compose import strip_caption_marks
+
+    issues: list[str] = []
+    t = strip_caption_marks(text or "").strip()
+    if not t:
+        issues.append("缺少首卡旁白")
+        return issues
+    if any(t.startswith(s) for s in _SOFT_OPENERS):
+        issues.append("首卡勿软开场（那是/记得/有一天…），直接抛异常物件或动作")
+    if not any(w in t for w in _CONCRETE_HOOK_WORDS) and not re.search(
+        r"(塞|切|滑|响|翻|递|装|亮|冷|疼|哭|跪|蹲)", t
+    ):
+        issues.append("首卡宜含具体物件或反常动作")
+    return issues
+
+
+def validate_closeup_scene(scene: str, *, allow_still: bool = False) -> list[str]:
+    """人物镜须点名胜近景；静物镜可豁免。"""
+    s = (scene or "").strip()
+    issues: list[str] = []
+    if not s:
+        return ["缺少场景描述"]
+    still = ("无人物" in s) or ("静物" in s) or ("空镜" in s) or allow_still
+    if re.search(r"(远景|全景|全身站|站在远处|大场面|航拍)", s):
+        issues.append("场景禁止远景/全景/远处全身")
+    if still:
+        return issues
+    if not re.search(r"(中近景|近景|胸像|半身|特写|贴近)", s):
+        issues.append("人物镜须写明中近景胸像/半身特写")
     return issues
 
 
@@ -536,26 +587,10 @@ async def _enrich_thin_scenes(characters: str, cards: list[dict]) -> list[dict]:
     return cards
 
 
-async def split_story_to_cards(title: str, story: str) -> tuple[str, list[dict]]:
-    settings = get_settings()
-    lo, hi = settings.card_min, settings.card_max
-    data = await chat_json(
-        system=SPLIT_SYSTEM,
-        user=(
-            f"卡片数量请控制在 {lo}～{hi} 张。\n"
-            f"上字下图：caption 短、有钩子、不说教；最后一张 caption 必须带「？」共鸣疑问句。\n"
-            f"每条 image_prompt 只写场景：谁+动作+地点道具+光线；不要写画风技法；"
-            f"禁止温馨/感人等空词；禁止图内字幕；长度大约 40～100 字。\n"
-            f"标题：{title}\n\n故事：\n{story}"
-        ),
-        purpose="split",
-    )
-    characters = str(data.get("characters") or "").strip()
-    raw = data.get("cards") or []
-    if not isinstance(raw, list) or not raw:
-        raise LLMError("分镜结果为空")
-
+def _parse_split_cards(raw: object, characters: str, *, hi: int) -> list[dict]:
     cards: list[dict] = []
+    if not isinstance(raw, list):
+        return cards
     for item in raw[:hi]:
         if not isinstance(item, dict):
             continue
@@ -564,6 +599,7 @@ async def split_story_to_cards(title: str, story: str) -> tuple[str, list[dict]]
         if not caption:
             continue
         scene = prompt or f"与旁白相关的极简生活场景，彩铅排线大留白：{caption[:40]}"
+        scene = _ensure_closeup_scene(scene)
         full_prompt = f"{characters}。{scene}" if characters else scene
         cards.append(
             {
@@ -575,49 +611,94 @@ async def split_story_to_cards(title: str, story: str) -> tuple[str, list[dict]]
                 "status": "text_ready",
             }
         )
+    return cards
+
+
+def _ensure_closeup_scene(scene: str) -> str:
+    """人物镜强制写入中近景；静物镜改为物件特写。"""
+    s = re.sub(r"(远景|全景|大场面|航拍|全身站在远处)[，,、]?", "", (scene or "").strip())
+    s = re.sub(r"\s+", " ", s).strip(" ，,")
+    if not s:
+        return "中近景胸像，人物头肩贴近镜头"
+    still = ("无人物" in s) or ("静物" in s) or ("空镜" in s)
+    if still:
+        if not re.search(r"(特写|近景)", s):
+            if "。" in s:
+                a, b = s.split("。", 1)
+                return f"{a}。物件特写，{b}"
+            return f"物件特写，{s}"
+        return s
+    if re.search(r"(中近景|近景|胸像|半身|特写|贴近)", s):
+        return s
+    if "。" in s:
+        a, b = s.split("。", 1)
+        return f"{a}。中近景胸像，{b}"
+    return f"中近景胸像，{s}"
+
+
+def _split_count_hint(lo: int, hi: int) -> str:
+    if lo == hi:
+        return f"必须正好 {lo} 张，一张不能多一张不能少"
+    return f"必须在 {lo}～{hi} 张之间（含）"
+
+
+async def split_story_to_cards(title: str, story: str) -> tuple[str, list[dict]]:
+    settings = get_settings()
+    lo, hi = settings.card_min, settings.card_max
+    count_hint = _split_count_hint(lo, hi)
+    data = await chat_json(
+        system=SPLIT_SYSTEM,
+        user=(
+            f"卡片数量：{count_hint}。\n"
+            f"第1张 caption 直接抛异常物件/动作；最后一张必须带「？」共鸣疑问句。\n"
+            f"人物镜 image_prompt 必须含「中近景胸像」或「半身特写」，禁止远景小人。\n"
+            f"上字下图：caption 短、有钩子、不说教；关键词用 **词** 标出。\n"
+            f"每条 image_prompt 只写场景：谁+动作+地点道具+光线；不要写画风技法；"
+            f"禁止温馨/感人等空词；禁止图内字幕；长度大约 40～100 字。\n"
+            f"标题：{title}\n\n故事：\n{story}"
+        ),
+        purpose="split",
+    )
+    characters = str(data.get("characters") or "").strip()
+    cards = _parse_split_cards(data.get("cards"), characters, hi=hi)
     if not cards:
-        raise LLMError("未能解析出有效分镜")
-    if len(cards) < lo:
-        # 再要一次足量分镜；仍不足则失败，避免 4 张也当可发布
-        logger.warning("cards below min, retry once: got=%s min=%s", len(cards), lo)
+        raise LLMError("分镜结果为空")
+
+    need_retry = len(cards) < lo or (lo == hi and len(cards) != lo)
+    if need_retry:
+        logger.warning("cards count retry: got=%s want=%s-%s", len(cards), lo, hi)
         data2 = await chat_json(
             system=SPLIT_SYSTEM,
             user=(
-                f"上次只拆出 {len(cards)} 张，不合格。必须拆出 {lo}～{hi} 张（优先 12～14）。\n"
-                f"上字下图：caption 短、有钩子、不说教；最后一张 caption 必须带「？」共鸣疑问句。\n"
-                f"每条 image_prompt 只写场景：谁+动作+地点道具+光线；不要写画风技法。\n"
+                f"上次拆出 {len(cards)} 张，不合格。{count_hint}。\n"
+                f"第1张直接抛异常钩子；末张「？」共鸣问；人物镜必须中近景胸像。\n"
                 f"标题：{title}\n\n故事：\n{story}"
             ),
             purpose="split",
         )
         characters = str(data2.get("characters") or characters or "").strip()
-        raw2 = data2.get("cards") or []
-        cards = []
-        if isinstance(raw2, list):
-            for item in raw2[:hi]:
-                if not isinstance(item, dict):
-                    continue
-                caption = str(item.get("caption") or "").strip()
-                prompt = str(item.get("image_prompt") or "").strip()
-                if not caption:
-                    continue
-                scene = prompt or f"与旁白相关的极简生活场景：{caption[:40]}"
-                full_prompt = f"{characters}。{scene}" if characters else scene
-                cards.append(
-                    {
-                        "index": len(cards) + 1,
-                        "caption": caption,
-                        "image_prompt": full_prompt,
-                        "scene_prompt": scene,
-                        "image_url": None,
-                        "status": "text_ready",
-                    }
-                )
+        cards = _parse_split_cards(data2.get("cards"), characters, hi=hi)
         if len(cards) < lo:
             raise LLMError(f"分镜数量不足：得到 {len(cards)} 张，至少需要 {lo} 张")
+        if lo == hi and len(cards) != lo:
+            # 多了则截到目标张数（保留首卡与尽量靠后的末卡结构：截尾前把末卡疑问挪到新末位）
+            if len(cards) > lo:
+                last = cards[-1]
+                head = cards[: lo - 1]
+                cards = head + [last]
+                for i, c in enumerate(cards, start=1):
+                    c["index"] = i
+            else:
+                raise LLMError(f"分镜数量不对：得到 {len(cards)} 张，需要正好 {lo} 张")
+
     if not characters or "｜" not in characters and "|" not in characters:
         raise LLMError("人物定妆串缺失或格式不对（需含称呼｜年龄｜外观）")
     cards = await _enrich_thin_scenes(characters, cards)
+    for c in cards:
+        scene = _ensure_closeup_scene(str(c.get("scene_prompt") or ""))
+        c["scene_prompt"] = scene
+        c["image_prompt"] = f"{characters}。{scene}" if characters else scene
+
     missing_cast = [
         int(c["index"])
         for c in cards
@@ -625,6 +706,10 @@ async def split_story_to_cards(title: str, story: str) -> tuple[str, list[dict]]
     ]
     if missing_cast:
         logger.warning("cards still missing cast prefix after enrich: %s", missing_cast[:8])
+
+    open_issues = validate_opening_caption(str(cards[0].get("caption") or ""))
+    if open_issues:
+        logger.warning("opening caption weak: %s | %s", open_issues, str(cards[0].get("caption"))[:40])
 
     # 末卡旁白：共鸣疑问句硬验收，失败则单改一次
     last_cap = str(cards[-1].get("caption") or "")

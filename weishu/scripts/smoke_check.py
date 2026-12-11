@@ -278,7 +278,27 @@ def main() -> None:
     assert "/api/works/{work_id}/lookbook/regen" in schema_paths
     print("lookbook routes ok")
 
-    from app.story import validate_resonance_question, validate_story_payload
+    from app.story import (
+        _ensure_closeup_scene,
+        validate_opening_caption,
+        validate_resonance_question,
+        validate_story_payload,
+    )
+    from app.publish_pack import cover_first_card_order
+
+    assert "中近景胸像" in _ensure_closeup_scene("本镜仅出现：成年我。坐在厨房看手指")
+    assert "远景" not in _ensure_closeup_scene("远景，全身站在远处的厨房")
+    assert validate_opening_caption("那是一个平常的夜晚") 
+    assert validate_opening_caption("凌晨一点，我妈往包里塞水果") == []
+    ordered = cover_first_card_order(
+        [
+            {"index": 1, "status": "ready", "caption": "a"},
+            {"index": 2, "status": "ready", "caption": "b"},
+            {"index": 3, "status": "ready", "caption": "问？"},
+        ]
+    )
+    assert [c["index"] for c in ordered] == [3, 1, 2], ordered
+    print("cover-first + closeup helpers ok")
 
     bad = validate_story_payload("父爱如山", "短", "", "")
     assert any("鸡汤" in x or "标题" in x for x in bad), bad

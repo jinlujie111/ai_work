@@ -1042,8 +1042,11 @@
     const cur = items[i];
     // 使用同源 HTTP 地址，小米长按「保存图片」才稳定；blob: 经常无入口
     img.src = cur.src;
-    img.alt = `第 ${cur.index} 张，长按保存到相册`;
-    if (badge) badge.textContent = `${i + 1}/${items.length} · 第${cur.index}张`;
+    img.alt = `导出${cur.exportNo || i + 1}（故事第${cur.index}张），长按保存到相册`;
+    if (badge) {
+      const cover = !albumSheet.partial && i === 0 && items.length > 1 ? "封面·" : "";
+      badge.textContent = `${cover}${i + 1}/${items.length} · 故事#${cur.index}`;
+    }
     if (prev) prev.disabled = i <= 0;
     if (next) {
       next.textContent = i >= items.length - 1 ? "完成" : "下一张";
@@ -1067,18 +1070,19 @@
   async function openAlbumSheet(cards, files, hintPlat, opts) {
     closeAlbumSheet();
     const fileMap = new Map();
-    (files || []).forEach((f) => {
+    (files || []).forEach((f, i) => {
       const m = String(f.name || "").match(/^(\d+)/);
       if (m) fileMap.set(Number(m[1]), f);
+      // 封面优先导出时 files 已按 01.. 命名，用序号对齐
+      if (!fileMap.has(i + 1)) fileMap.set(i + 1, f);
     });
-    const items = (cards || [])
-      .filter((c) => cardReady(c) && c.image_url)
-      .sort((a, b) => Number(a.index) - Number(b.index))
-      .map((c) => ({
-        src: url(c.image_url),
-        file: fileMap.get(Number(c.index)) || null,
-        index: Number(c.index),
-      }));
+    const ordered = opts && opts.partial ? (cards || []).filter((c) => cardReady(c) && c.image_url) : coverFirstCards(cards);
+    const items = ordered.map((c, i) => ({
+      src: url(c.image_url),
+      file: fileMap.get(i + 1) || fileMap.get(Number(c.index)) || null,
+      index: Number(c.index),
+      exportNo: i + 1,
+    }));
     if (!items.length) throw new Error("没有可保存的成片");
     albumSheet = {
       plat: hintPlat || "toutiao",
@@ -1362,18 +1366,28 @@
       });
   }
 
-  async function fetchCardImageFiles(cards) {
-    const sorted = (cards || [])
+  /** 导出顺序：末卡（共鸣问）作 01 封面，再故事 1→n-1 */
+  function coverFirstCards(cards) {
+    const ready = (cards || [])
       .filter((c) => cardReady(c) && c.image_url)
       .sort((a, b) => Number(a.index) - Number(b.index));
+    if (ready.length <= 1) return ready;
+    const last = ready[ready.length - 1];
+    return [last].concat(ready.slice(0, -1));
+  }
+
+  async function fetchCardImageFiles(cards) {
+    const ordered = coverFirstCards(cards);
     const files = [];
-    for (const c of sorted) {
+    for (let i = 0; i < ordered.length; i++) {
+      const c = ordered[i];
       const res = await fetch(url(c.image_url), { headers: { Authorization: `Bearer ${token()}` } });
       if (!res.ok) throw new Error(`第 ${c.index} 张下载失败`);
       const blob = await res.blob();
       const type = blob.type || "image/jpeg";
       const ext = type.includes("png") ? "png" : "jpg";
-      files.push(new File([blob], `${String(c.index).padStart(2, "0")}.${ext}`, { type }));
+      const name = `${String(i + 1).padStart(2, "0")}.${ext}`;
+      files.push(new File([blob], name, { type }));
     }
     return files;
   }

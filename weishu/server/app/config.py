@@ -81,8 +81,9 @@ class Settings(BaseSettings):
     # 兼容旧配置名；实际出图风格以 app.prompts 三层中文体系为准
     image_style_prefix: str = ""
 
-    card_min: int = 10
-    card_max: int = 18
+    # 抖音图文默认固定 12 张（控完播）；可用 CARD_MIN/CARD_MAX 覆盖
+    card_min: int = 12
+    card_max: int = 12
     # 卡在 story_generating / cards_generating 超过该分钟数，启动时回收为失败
     generating_stale_minutes: int = 30
 
