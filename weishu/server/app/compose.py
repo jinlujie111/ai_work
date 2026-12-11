@@ -17,7 +17,7 @@ _INK = (28, 26, 24)
 _ACCENT = (168, 48, 42)
 _PAPER = (252, 247, 238)
 
-# 无 **标记** 时，按具体物件/动作自动标红（最长优先、互不重叠）
+# 无 **标记** 时自动标红：至少 2 字，避免「刀/灯」碎标；最长优先、互不重叠
 _AUTO_KEYWORDS = sorted(
     {
         "切洋葱",
@@ -37,22 +37,15 @@ _AUTO_KEYWORDS = sorted(
         "门口",
         "门缝",
         "暖灯",
-        "灯",
-        "雨",
-        "伞",
-        "鞋",
+        "亮着",
         "手套",
         "围巾",
         "饭盒",
         "钥匙",
         "车票",
-        "信",
         "照片",
         "药箱",
-        "刀",
-        "洋葱",
         "甘蔗",
-        "粥",
         "剩菜",
         "布鞋",
         "拖鞋",
@@ -62,7 +55,9 @@ _AUTO_KEYWORDS = sorted(
         "苹果",
         "工位",
         "书包",
-        "药",
+        "洋葱",
+        "菜刀",
+        "药瓶",
     },
     key=len,
     reverse=True,
@@ -155,6 +150,8 @@ def ensure_caption_marks(text: str, *, max_hits: int = 3) -> str:
     occupied = [False] * len(raw)
     hits: list[tuple[int, int]] = []
     for kw in _AUTO_KEYWORDS:
+        if len(kw) < 2:
+            continue
         if len(hits) >= max_hits:
             break
         start = 0
@@ -385,7 +382,10 @@ def compose_caption(
 
 
 def recompose_work_cards(work_id: int, cards: list[dict], work_root: Path) -> list[dict]:
-    """仅重压字，不重新出图。"""
+    """仅重压字，不重新出图；顺带把方图 raw 裁成 4:5。"""
+    # 延迟导入，避免 compose ↔ image_gen 环依赖
+    from .image_gen import normalize_portrait_45
+
     cdir = work_root / "cards"
     out: list[dict] = []
     done = 0
@@ -399,6 +399,7 @@ def recompose_work_cards(work_id: int, cards: list[dict], work_root: Path) -> li
             continue
         composed = cdir / f"{idx:02d}.jpg"
         caption = str(card.get("caption") or "")
+        normalize_portrait_45(raw)
         compose_caption(raw, composed, caption)
         card["composed_path"] = f"cards/{idx:02d}.jpg"
         card["image_url"] = f"/media/works/{work_id}/cards/{idx:02d}.jpg"

@@ -48,6 +48,59 @@ def _write_b64_image(b64: str, dest: Path) -> None:
         raw = raw.split(",", 1)[1]
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(base64.b64decode(raw))
+    normalize_portrait_45(dest)
+
+
+def normalize_portrait_45(
+    path: Path,
+    *,
+    target_w: int = 1080,
+    target_h: int = 1350,
+) -> Path:
+    """
+    网关常回 1:1 方图；分镜卡统一中心裁成 4:5 竖图。
+    横图（定妆 lookbook）跳过，避免裁坏。
+    """
+    if not path.exists():
+        return path
+    try:
+        with Image.open(path) as im:
+            img = im.convert("RGB")
+            w, h = img.size
+            if w <= 0 or h <= 0:
+                return path
+            # 横图：定妆设定等，不动
+            if w > int(h * 1.15):
+                return path
+            target_ratio = target_w / float(target_h)
+            ratio = w / float(h)
+            if abs(ratio - target_ratio) > 0.02:
+                if ratio > target_ratio:
+                    new_w = max(1, int(round(h * target_ratio)))
+                    left = max(0, (w - new_w) // 2)
+                    img = img.crop((left, 0, left + new_w, h))
+                else:
+                    new_h = max(1, int(round(w / target_ratio)))
+                    top = max(0, (h - new_h) // 2)
+                    img = img.crop((0, top, w, top + new_h))
+            if img.size != (target_w, target_h):
+                img = img.resize((target_w, target_h), Image.Resampling.LANCZOS)
+            suffix = path.suffix.lower()
+            if suffix in {".jpg", ".jpeg"}:
+                img.save(path, format="JPEG", quality=92, optimize=True)
+            else:
+                img.save(path, format="PNG", optimize=True)
+            logger.info(
+                "normalize_portrait_45 %s %sx%s -> %sx%s",
+                path.name,
+                w,
+                h,
+                target_w,
+                target_h,
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("normalize_portrait_45 skip %s: %s", path, exc)
+    return path
 
 
 def _is_lookbook_ref_path(path: Path) -> bool:
@@ -96,6 +149,8 @@ async def _download(url: str, dest: Path, *, attempts: int = 3) -> None:
                 except Exception as exc:  # noqa: BLE001
                     dest.unlink(missing_ok=True)
                     raise ImageGenError(f"下载文件无法作为图片打开: {exc}") from exc
+                # 分镜竖图：方图裁 4:5；横图 lookbook 会自动跳过
+                normalize_portrait_45(dest)
                 return
         except Exception as exc:  # noqa: BLE001
             last_exc = exc

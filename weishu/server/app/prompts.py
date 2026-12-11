@@ -140,19 +140,27 @@ NEGATIVE_PROMPT = (
     "不要画面内出现任何字幕条、对话框或可读文字。"
 )
 
-# 带定妆/参考图出分镜时追加，抑制「全员 lookbook 塞进单镜」
+# 带定妆/参考图出分镜时追加，抑制「全员 lookbook 塞进单镜」+ 抄全身站姿
 CAST_CONTROL_PROMPT = (
-    "【出场硬约束】定妆/参考图只提供外貌（五官发型服装年龄），不是群像构图模板。"
+    "【出场硬约束】定妆/参考图只提供外貌（五官发型服装年龄），不是群像构图模板，"
+    "也不是站姿/景别模板：禁止照搬定妆图的全身并排、禁止把人画得很小。"
     "本镜只画「具体场景描述」里点名出场的人；未点名的角色一律不要画进画面，"
     "也不要擅自增加小孩、同事、路人等凑人数。静物/空镜则不要出现人物。"
-    "禁止换脸换装换年龄段；场景文案只改变姿势、表情、环境与构图。"
+    "禁止换脸换装换年龄段；场景文案只改变姿势、表情、环境；景别必须按本镜「中近景胸像」执行。"
+)
+
+# 景别锁：放在提示词靠前位置，权重高于长场景描写
+CLOSEUP_LOCK_PROMPT = (
+    "【景别锁·最高优先级】本镜是手机图文特写卡。"
+    "有人物时：必须中近景胸像（胸部以上），镜头极近，头与双肩撑满画面中上部，"
+    "人物占比约 60%～80%，背景只留一角环境暗示，禁止看见双腿/全身/大房间。"
+    "参考观感：副驾看司机、面对面看对方上半身。静物镜则物件特写占满画面。"
 )
 
 COMPOSITION_DEFAULT = (
     "构图与画面比例：竖构图 4:5（约 1080×1350）。"
-    "人物镜必须中近景胸像或半身特写：镜头贴近角色，头与肩占画面宽度一半以上、高度约一半，"
-    "像坐在副驾看司机、或面对面看对方，禁止全身远景小人。"
-    "静物/空镜则让物件特写占画面大半。背景简洁弱化，米白纸张纹理底感，适合手机图文轮播。"
+    "再次强调：人物胸像特写，头肩巨大、贴近镜头；禁止远景全身小人。"
+    "静物/空镜物件特写占画面大半。背景简洁弱化，米白纸张纹理底感。"
 )
 
 
@@ -182,12 +190,22 @@ def build_image_prompt(
     mood = (mood or "").strip()
     characters = (characters or "").strip()
     composition = (composition or COMPOSITION_DEFAULT).strip()
+    still = bool(
+        scene
+        and (("无人物" in scene) or ("静物" in scene) or ("空镜" in scene))
+    )
+    closeup_lock = (
+        "【景别锁·最高优先级】本镜为静物/空镜物件特写，主体占画面大半，背景弱化。"
+        if still
+        else CLOSEUP_LOCK_PROMPT
+    )
 
     # 若旧数据把人物+场景揉在一条 scene 里，仍可工作
     details = select_detail_supplements(scene=scene, action=action or mood)
     detail_text = "\n".join(details)
 
-    parts: list[str] = [BASE_STYLE_PROMPT, detail_text]
+    # 顺序：风格 → 景别锁（靠前）→ 定妆 → 场景 → 出场 → 动作 → 构图复述 → 负面
+    parts: list[str] = [BASE_STYLE_PROMPT, closeup_lock, detail_text]
     if characters:
         parts.append(f"人物外观设定（本故事定妆，须保持一致）：{characters}")
     if scene:
@@ -202,10 +220,11 @@ def build_image_prompt(
 
     final = "\n\n".join(parts).strip()
     if len(final) > max_chars:
-        # 优先保住基础风格 + 场景 + 出场约束 + 负面
+        # 优先保住风格 + 景别锁 + 场景 + 出场 + 负面
         core = "\n\n".join(
             [
                 BASE_STYLE_PROMPT,
+                closeup_lock,
                 f"人物外观设定：{characters}" if characters else "",
                 f"具体场景描述：{scene}" if scene else "",
                 CAST_CONTROL_PROMPT if scene else "",
@@ -218,6 +237,7 @@ def build_image_prompt(
 
     return {
         "base_style": BASE_STYLE_PROMPT,
+        "closeup_lock": closeup_lock,
         "detail_supplements": details,
         "detail_text": detail_text,
         "characters": characters,
@@ -241,12 +261,13 @@ def build_sequential_prompt(
     detail_text = "\n".join(details)
     lines = [
         BASE_STYLE_PROMPT,
+        CLOSEUP_LOCK_PROMPT,
         detail_text,
         f"人物外观设定（全组必须一致）：{characters or '保持主要人物外貌服装年龄一致'}",
         "父亲若出现：中年人，禁止白发苍苍老翁形象。",
         CAST_CONTROL_PROMPT,
         f"请按顺序生成连贯组图共 {len(scenes)} 张，画风完全一致，画面内不要任何文字或字幕。"
-        "每张只画该张场景点名的人，勿全员出场。",
+        "每张只画该张场景点名的人，勿全员出场；人物镜一律中近景胸像特写。",
         COMPOSITION_DEFAULT,
     ]
     for i, scene in enumerate(scenes, start=1):

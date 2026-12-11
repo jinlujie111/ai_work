@@ -150,9 +150,13 @@ def main() -> None:
     )
     from PIL import Image as _PILCompose
 
-    assert strip_caption_marks("门口的**灯**还亮着") == "门口的灯还亮着"
-    auto = ensure_caption_marks("昨晚切洋葱，刀一滑。")
+    assert strip_caption_marks("门口的**暖灯**还亮着") == "门口的暖灯还亮着"
+    auto = ensure_caption_marks("昨晚切洋葱，刀一滑，指甲盖削掉一小块。")
     assert "**切洋葱**" in auto, auto
+    assert "**指甲盖**" in auto, auto
+    assert "**刀**" not in auto, auto  # 单字不再自动标红
+    soft_auto = ensure_caption_marks("门口的灯还亮着。")
+    assert "**灯**" not in soft_auto, soft_auto
     with tempfile.TemporaryDirectory() as td:
         raw = Path(td) / "raw.png"
         out = Path(td) / "out.jpg"
@@ -167,6 +171,20 @@ def main() -> None:
         sample = _PILCompose.open(out).convert("RGB").getpixel((20, 20))
         assert sample[0] > 240 and sample[2] < 250, sample
     print("compose keyword accent ok")
+
+    from app.image_gen import normalize_portrait_45
+
+    with tempfile.TemporaryDirectory() as td:
+        sq = Path(td) / "square.png"
+        _PILCompose.new("RGB", (2048, 2048), (180, 160, 140)).save(sq)
+        normalize_portrait_45(sq)
+        w, h = _PILCompose.open(sq).size
+        assert (w, h) == (1080, 1350), (w, h)
+        wide = Path(td) / "lookbook.png"
+        _PILCompose.new("RGB", (1920, 1080), (200, 200, 200)).save(wide)
+        normalize_portrait_45(wide)
+        assert _PILCompose.open(wide).size == (1920, 1080)
+    print("normalize portrait 4:5 ok")
 
     # OpenAPI 含 logout / media；且不再整目录挂载 works
     schema = app.openapi()
@@ -287,7 +305,19 @@ def main() -> None:
     from app.publish_pack import cover_first_card_order
 
     assert "中近景胸像" in _ensure_closeup_scene("本镜仅出现：成年我。坐在厨房看手指")
-    assert "远景" not in _ensure_closeup_scene("远景，全身站在远处的厨房")
+    assert "撑满画面" in _ensure_closeup_scene("本镜仅出现：成年我。近景，坐在厨房")
+    cleaned = _ensure_closeup_scene("本镜仅出现：成年我。远景，全身站在厨房切菜")
+    assert "远景" not in cleaned and "全身站在" not in cleaned, cleaned
+    assert "中近景胸像" in cleaned
+    from app.prompts import CLOSEUP_LOCK_PROMPT, build_image_prompt
+
+    packed = build_image_prompt(
+        characters="成年我｜约28｜灰夹克",
+        scene="本镜仅出现：成年我。握方向盘",
+    )
+    fp = packed["final_prompt"]
+    assert fp.find(CLOSEUP_LOCK_PROMPT[:12]) < fp.find("具体场景描述")
+    assert "景别锁" in fp
     assert validate_opening_caption("那是一个平常的夜晚") 
     assert validate_opening_caption("凌晨一点，我妈往包里塞水果") == []
     ordered = cover_first_card_order(

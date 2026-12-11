@@ -121,7 +121,16 @@ CAPTION_END_REWRITE_SYSTEM = """你是图文末卡旁白编辑。只改写最后
 硬性：1～2 句；须含「？」；问具体物件/画面/记忆，方便评论区接自己的经历；
 禁止说教问（你呢？你会懂吗？请珍惜…）；禁止鸡汤口号。
 关键词：用 **词** 包住 1～3 处具体物件/动作（后期压字暗红标亮），勿整句加粗。
-正例：门口的**灯**还亮着。你家那盏，还**亮着**吗？
+正例：门口的**暖灯**还亮着。你家那盏，还**亮着**吗？
+只输出 JSON：{"caption":"..."}
+"""
+
+CAPTION_OPEN_REWRITE_SYSTEM = """你是图文首卡旁白编辑。只改写第 1 张 caption，使它成为强冲击开场。
+硬性：1 句（偶可 2 句）；直接抛具体物件+反常动作/异常时刻；口语短句。
+禁止软开场（那是/记得/有一天/平常的夜晚/时光…）；禁止鸡汤。
+关键词：用 **词** 包住 1～3 处物件/动作，勿整句加粗。
+正例：凌晨一点，我妈往我包里塞切好的**水果**。
+反例：那是一个平常的夜晚。
 只输出 JSON：{"caption":"..."}
 """
 
@@ -443,6 +452,25 @@ async def _rewrite_last_caption(
     return str(data.get("caption") or "").strip()
 
 
+async def _rewrite_opening_caption(
+    title: str,
+    story: str,
+    old_caption: str,
+    issues: list[str],
+) -> str:
+    data = await chat_json(
+        system=CAPTION_OPEN_REWRITE_SYSTEM,
+        user=(
+            f"原首卡旁白不合格：{old_caption}\n"
+            f"原因：{'；'.join(issues)}\n"
+            f"标题：{title}\n"
+            f"故事开头（供提炼事故钩子，勿复述全文）：\n{story[:600]}"
+        ),
+        purpose="caption_open",
+    )
+    return str(data.get("caption") or "").strip()
+
+
 async def generate_story(inspiration: str) -> dict[str, Any]:
     """生成故事；标题/钩子硬验收，整篇最多 3 次，标题可再单改 1 次。"""
     inspiration = (inspiration or "").strip()
@@ -614,26 +642,49 @@ def _parse_split_cards(raw: object, characters: str, *, hi: int) -> list[dict]:
     return cards
 
 
+_CLOSEUP_PHRASE = (
+    "中近景胸像特写，镜头极近，头与双肩撑满画面，人物占比六成以上，看不见双腿与全身"
+)
+
+
 def _ensure_closeup_scene(scene: str) -> str:
-    """人物镜强制写入中近景；静物镜改为物件特写。"""
-    s = re.sub(r"(远景|全景|大场面|航拍|全身站在远处)[，,、]?", "", (scene or "").strip())
+    """人物镜强制写入强中近景；静物镜改为物件特写。"""
+    s = (scene or "").strip()
+    # 清掉远景/全身类词（含「全身站在厨房」等变体）
+    s = re.sub(
+        r"(远景|全景|大场面|航拍|广角|俯视|"
+        r"全身站在[^，。、；\s]{0,8}|"
+        r"全身站立|站在画面中央|站在远处|"
+        r"小人在画面|人物很小)[，,、]?",
+        "",
+        s,
+    )
+    s = re.sub(r"(看见双腿|露出双腿|到脚|到鞋)[，,、]?", "", s)
+    s = re.sub(r"[，,]{2,}", "，", s)
     s = re.sub(r"\s+", " ", s).strip(" ，,")
     if not s:
-        return "中近景胸像，人物头肩贴近镜头"
+        return _CLOSEUP_PHRASE
     still = ("无人物" in s) or ("静物" in s) or ("空镜" in s)
     if still:
         if not re.search(r"(特写|近景)", s):
             if "。" in s:
                 a, b = s.split("。", 1)
-                return f"{a}。物件特写，{b}"
-            return f"物件特写，{s}"
+                return f"{a}。物件特写占满画面，{b}"
+            return f"物件特写占满画面，{s}"
         return s
-    if re.search(r"(中近景|近景|胸像|半身|特写|贴近)", s):
-        return s
+    # 已有弱近景词也升级成强表述，避免模型当装饰忽略
+    s = re.sub(
+        r"(中近景胸像特写|中近景胸像|中近景|近景胸像|半身特写|近景|胸像|特写|贴近|"
+        r"镜头极近|头与双肩撑满画面|人物占比六成以上|看不见双腿与全身)[，,、]?",
+        "",
+        s,
+    )
+    s = re.sub(r"[，,]{2,}", "，", s).strip(" ，,")
     if "。" in s:
         a, b = s.split("。", 1)
-        return f"{a}。中近景胸像，{b}"
-    return f"中近景胸像，{s}"
+        b = b.strip(" ，,")
+        return f"{a}。{_CLOSEUP_PHRASE}" + (f"，{b}" if b else "")
+    return f"{_CLOSEUP_PHRASE}，{s}" if s else _CLOSEUP_PHRASE
 
 
 def _split_count_hint(lo: int, hi: int) -> str:
@@ -707,9 +758,23 @@ async def split_story_to_cards(title: str, story: str) -> tuple[str, list[dict]]
     if missing_cast:
         logger.warning("cards still missing cast prefix after enrich: %s", missing_cast[:8])
 
-    open_issues = validate_opening_caption(str(cards[0].get("caption") or ""))
+    # 首卡旁白：软开场硬验收，失败则单改一次
+    open_cap = str(cards[0].get("caption") or "")
+    open_issues = validate_opening_caption(open_cap)
     if open_issues:
-        logger.warning("opening caption weak: %s | %s", open_issues, str(cards[0].get("caption"))[:40])
+        logger.warning("opening caption reject: %s | %s", open_issues, open_cap[:40])
+        try:
+            new_open = await _rewrite_opening_caption(title, story, open_cap, open_issues)
+            if new_open and not validate_opening_caption(new_open):
+                cards[0]["caption"] = new_open
+                logger.info("opening caption rewrite ok: %s", new_open[:40])
+            else:
+                still = validate_opening_caption(new_open or open_cap)
+                raise LLMError("首卡旁白未过冲击开场验收：" + "；".join(still[:4]))
+        except LLMError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise LLMError(f"首卡旁白改写失败：{exc}") from exc
 
     # 末卡旁白：共鸣疑问句硬验收，失败则单改一次
     last_cap = str(cards[-1].get("caption") or "")
