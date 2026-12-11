@@ -15,6 +15,7 @@ from ..schemas import (
     RejectBody,
     UpdateCardPromptBody,
     UpdateStoryBody,
+    WorkListItem,
     WorkListOut,
     WorkOut,
 )
@@ -45,8 +46,22 @@ def _get_work(db: Session, work_id: int) -> Work:
 @router.get("", response_model=WorkListOut)
 def list_works(db: Session = Depends(get_db), limit: int = 30) -> WorkListOut:
     maybe_recover_stale(db)
-    rows = db.scalars(select(Work).order_by(Work.id.desc()).limit(min(limit, 100))).all()
-    return WorkListOut(items=[WorkOut.from_orm_work(w) for w in rows])
+    rows = db.execute(
+        select(Work.id, Work.status, Work.title, Work.inspiration)
+        .order_by(Work.id.desc())
+        .limit(min(limit, 100))
+    ).all()
+    return WorkListOut(
+        items=[
+            WorkListItem(
+                id=row.id,
+                status=row.status,
+                title=row.title or "",
+                inspiration=(row.inspiration or "")[:80],
+            )
+            for row in rows
+        ]
+    )
 
 
 def _apply_manual_story(work: Work, title: str, story: str, topics: list[str] | None) -> None:

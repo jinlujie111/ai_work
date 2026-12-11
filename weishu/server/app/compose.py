@@ -654,3 +654,20 @@ def recompose_work_cards(work_id: int, cards: list[dict], work_root: Path) -> li
     if done == 0:
         raise ValueError("没有底图可压字（卡片 raw 文件不存在），请先完成出图")
     return out
+
+
+def ensure_jpeg_thumb(src: Path, *, max_side: int = 480) -> Path:
+    """预览用小图。已有且不旧于原图则直接复用。失败时退回原图。"""
+    dest = src.with_name(f"{src.stem}.thumb.jpg")
+    try:
+        src_mtime = src.stat().st_mtime
+        if dest.is_file() and dest.stat().st_mtime >= src_mtime and dest.stat().st_size > 0:
+            return dest
+        with Image.open(src) as im:
+            img = im.convert("RGB")
+            img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+            img.save(dest, format="JPEG", quality=70, optimize=True)
+        return dest
+    except Exception:
+        logger.exception("thumb failed %s", src)
+        return src

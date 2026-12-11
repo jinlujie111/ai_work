@@ -28,8 +28,8 @@
   --r: 14px;
   --r-sm: 12px;
   --r-lg: 28px;
-  --font: "IBM Plex Sans SC", "DM Sans", system-ui, sans-serif;
-  --display: "IBM Plex Sans SC", "DM Sans", system-ui, sans-serif;
+  --font: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --display: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
   --rail-w: 240px;
   --aside-w: 340px;
 }

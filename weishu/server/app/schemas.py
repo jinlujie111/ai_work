@@ -123,5 +123,12 @@ class WorkOut(BaseModel):
         )
 
 
+class WorkListItem(BaseModel):
+    id: int
+    status: str
+    title: str = ""
+    inspiration: str = ""
+
+
 class WorkListOut(BaseModel):
-    items: list[WorkOut]
+    items: list[WorkListItem]

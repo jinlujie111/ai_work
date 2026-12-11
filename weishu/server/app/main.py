@@ -131,6 +131,7 @@ def media_work_card(
     request: Request,
     exp: int | None = Query(default=None),
     sig: str | None = Query(default=None),
+    thumb: int | None = Query(default=None),
 ):
     """仅暴露成片图片；需签名 URL（给 <img>）或 Bearer（脚本下载）。"""
     safe_name = Path(filename).name
@@ -154,7 +155,17 @@ def media_work_card(
     if not path.is_file():
         raise HTTPException(404, "not found")
     media = "image/jpeg" if suffix in {".jpg", ".jpeg"} else f"image/{suffix.lstrip('.')}"
-    return FileResponse(path, media_type=media)
+    serve = path
+    if thumb:
+        from .compose import ensure_jpeg_thumb
+
+        serve = ensure_jpeg_thumb(path)
+        media = "image/jpeg"
+    return FileResponse(
+        serve,
+        media_type=media,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @app.get("/api/health")

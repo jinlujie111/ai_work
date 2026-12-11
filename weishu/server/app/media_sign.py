@@ -19,13 +19,24 @@ def _digest(work_id: int, filename: str, exp: int) -> str:
     return hmac.new(_secret(), msg, hashlib.sha256).hexdigest()[:32]
 
 
+def _stable_exp(ttl_h: float) -> int:
+    """同一时间窗内签名不变，避免轮询每次换 URL、浏览器反复重下成片。"""
+    ttl = max(3600, int(float(ttl_h) * 3600))
+    bucket = min(ttl, 6 * 3600)
+    now = int(time.time())
+    exp = ((now // bucket) + 1) * bucket
+    if exp - now < 900:
+        exp += bucket
+    return exp
+
+
 def signed_card_url(work_id: int, filename: str, *, hours: float | None = None) -> str:
     settings = get_settings()
     ttl_h = hours
     if ttl_h is None:
         ttl_h = float(getattr(settings, "weishu_media_sign_hours", 24) or 24)
     ttl_h = max(0.25, float(ttl_h))
-    exp = int(time.time() + ttl_h * 3600)
+    exp = _stable_exp(ttl_h)
     sig = _digest(work_id, filename, exp)
     return f"/media/works/{work_id}/cards/{filename}?exp={exp}&sig={sig}"
 

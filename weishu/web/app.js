@@ -178,11 +178,13 @@
     return String((w && (w.updated_at || w.id)) || "");
   }
 
-  function imgUrl(path, w) {
+  function imgUrl(path, w, thumb) {
     if (!path) return "";
     const base = url(path);
     const v = mediaVersion(w);
-    return `${base}${base.includes("?") ? "&" : "?"}v=${encodeURIComponent(v)}`;
+    let out = `${base}${base.includes("?") ? "&" : "?"}v=${encodeURIComponent(v)}`;
+    if (thumb) out += "&thumb=1";
+    return out;
   }
 
   function isNarrowLayout() {
@@ -517,7 +519,7 @@
     if (["lookbook_ready", "lookbook_failed"].includes(s) || (w.lookbook_url && cards.length)) {
       const needLookbook = s === "lookbook_ready" || s === "lookbook_failed";
       if (needLookbook || w.lookbook_url) {
-        const lbSrc = w.lookbook_url ? imgUrl(w.lookbook_url, w) : "";
+        const lbSrc = w.lookbook_url ? imgUrl(w.lookbook_url, w, true) : "";
         const img = lbSrc
           ? `<img class="lookbook-img" src="${lbSrc}" alt="定妆图" />`
           : `<div class="ph">定妆图缺失</div>`;
@@ -584,12 +586,12 @@
       const needCards = s === "cards_ready" || s === "cards_failed";
       const strip = cards
         .map((c) => {
-          const rawSrc = c.raw_image_url ? imgUrl(c.raw_image_url, w) : "";
-          const composedSrc = c.image_url ? imgUrl(c.image_url, w) : "";
+          const rawSrc = c.raw_image_url ? imgUrl(c.raw_image_url, w, true) : "";
+          const composedSrc = c.image_url ? imgUrl(c.image_url, w, true) : "";
           const imgSrc = composedSrc || rawSrc;
           const isReady = cardReady(c);
           const img = imgSrc
-            ? `<img src="${imgSrc}" alt="card ${c.index}" ${
+            ? `<img src="${imgSrc}" alt="card ${c.index}" loading="lazy" decoding="async" ${
                 composedSrc && rawSrc ? `data-fallback="${rawSrc}"` : ""
               } />`
             : `<div class="ph">${c.status === "failed" ? "失败" : "排队…"}</div>`;
@@ -817,22 +819,33 @@
     });
 
     const grid = $("aside-cards");
-    grid.innerHTML = "";
-    cards.forEach((c) => {
-      const src = c.image_url || c.raw_image_url;
-      const tile = document.createElement(src ? "a" : "div");
-      tile.className = "tile";
-      if (src) {
-        tile.href = url(src);
-        tile.target = "_blank";
-        tile.rel = "noopener";
-        tile.innerHTML = `<span class="no">${c.index}</span><img src="${imgUrl(src, w)}" alt="" />`;
-      } else {
-        tile.innerHTML = `<span class="no">${c.index}</span>`;
-        tile.style.minHeight = "80px";
-      }
-      grid.appendChild(tile);
-    });
+    const gridKey = cards
+      .map((c) => `${c.index}:${c.image_url || ""}:${c.raw_image_url || ""}:${w.updated_at || ""}`)
+      .join("|");
+    if (grid.dataset.key !== gridKey) {
+      grid.dataset.key = gridKey;
+      grid.innerHTML = "";
+      cards.forEach((c, i) => {
+        const src = c.image_url || c.raw_image_url;
+        const tile = document.createElement(src ? "a" : "div");
+        tile.className = "tile";
+        if (src) {
+          tile.href = url(src);
+          tile.target = "_blank";
+          tile.rel = "noopener";
+          const eager = i < 4 ? 'fetchpriority="high"' : 'loading="lazy"';
+          tile.innerHTML = `<span class="no">${c.index}</span><img src="${imgUrl(
+            src,
+            w,
+            true
+          )}" alt="" decoding="async" ${eager} />`;
+        } else {
+          tile.innerHTML = `<span class="no">${c.index}</span>`;
+          tile.style.minHeight = "80px";
+        }
+        grid.appendChild(tile);
+      });
+    }
 
     const showPub = ["publish_ready", "done"].includes(w.status);
     $("aside-publish").classList.toggle("hidden", !showPub);
@@ -856,7 +869,14 @@
           });
         });
       }
-      renderPublishImages(cards);
+      const pubKey = cards
+        .map((c) => `${c.index}:${c.image_url || ""}:${c.status || ""}:${w.updated_at || ""}`)
+        .join("|");
+      const pubBox = $("publish-image-list");
+      if (pubBox && pubBox.dataset.key !== pubKey) {
+        pubBox.dataset.key = pubKey;
+        renderPublishImages(cards, w);
+      }
       $("btn-download-zip").href = url(`/api/works/${w.id}/publish.zip`);
     }
   }
@@ -1353,7 +1373,7 @@
     }
   }
 
-  function renderPublishImages(cards) {
+  function renderPublishImages(cards, w) {
     const box = $("publish-image-list");
     if (!box) return;
     box.innerHTML = "";
@@ -1365,9 +1385,11 @@
         btn.type = "button";
         btn.className = "album-thumb";
         btn.title = `第${c.index}张 · 点开后长按大图保存到相册`;
-        btn.innerHTML = `<span class="no">${c.index}</span><img src="${url(
-          c.image_url
-        )}" alt="card ${c.index}" /><span class="album-thumb__hint">点开保存</span>`;
+        btn.innerHTML = `<span class="no">${c.index}</span><img src="${imgUrl(
+          c.image_url,
+          w || currentWork,
+          true
+        )}" alt="card ${c.index}" loading="lazy" decoding="async" /><span class="album-thumb__hint">点开保存</span>`;
         btn.onclick = async () => {
           try {
             // 单张预览不勾整组「存图」；传入 partial 标记
