@@ -387,7 +387,9 @@
     let entryResult = (w.inspiration || "").slice(0, 80);
     let entryBody = `<pre>${escapeHtml(w.inspiration || "")}</pre>`;
     if (source === "random") {
-      entryLabel = "随机由头";
+      entryLabel = "随机成稿";
+      entryResult = "模型自由发挥（无写死灵感）";
+      entryBody = `<pre>${escapeHtml(w.inspiration || "（模型自由发挥）")}</pre>`;
     } else if (source === "manual") {
       entryLabel = "手工录入";
       entryResult = (w.title || "未命名").slice(0, 40);

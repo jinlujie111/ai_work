@@ -332,10 +332,11 @@ def main() -> None:
 
     bad = validate_story_payload("父爱如山", "短", "", "")
     assert any("鸡汤" in x or "标题" in x for x in bad), bad
+    # 单线叙事（无小时候闪回）也应过验收
     body = (
-        "现在半夜，电话响了，是老爸说水果到了。"
-        "小时候他也这样，把铁皮盒从柜顶翻下来，塞给我两块饼干。"
-        "那天夜里风不大，院子里安静。"
+        "凌晨一点，电话响了，是老爸说水果到了，让我下楼拿。"
+        "玄关灯还亮着，塑料袋勒进手指，我蹲着重新打结。"
+        "袋子里苹果还带着冰碴，像刚从冷库拖出来。"
     ) * 6
     good_story = body + "\n\n门口的灯还亮着。你家那盏，还亮着吗？"
     ok = validate_story_payload(
@@ -345,6 +346,7 @@ def main() -> None:
         "门口暖灯与未接的下一通电话",
     )
     assert ok == [], ok
+    assert not any("双时间" in x or "时间线" in x for x in ok)
     no_q = validate_story_payload(
         "半夜被老爸的水果电话叫醒",
         body + "\n\n门口的灯还亮着，那味道好像还在。",
@@ -365,11 +367,13 @@ def main() -> None:
     assert any("钩子" in x or "鸡汤" in x for x in weak_title), weak_title
     print("story hook validate ok")
 
-    from app.story import RANDOM_SPARKS, normalize_manual_story, pick_random_spark
+    from app.story import FREEFORM_INSPIRATION, _story_user_prompt, normalize_manual_story
 
-    spark = pick_random_spark()
-    assert spark in RANDOM_SPARKS
-    assert len(set(RANDOM_SPARKS)) == len(RANDOM_SPARKS)
+    free_u = _story_user_prompt("", freeform=True)
+    assert "直接写" in free_u and "用户灵感" not in free_u
+    insp_u = _story_user_prompt("凌晨切洋葱", freeform=False)
+    assert "用户灵感" in insp_u and "切洋葱" in insp_u
+    assert FREEFORM_INSPIRATION
     try:
         normalize_manual_story("", "太短", [])
         raise AssertionError("short manual story should fail")

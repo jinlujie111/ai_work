@@ -307,7 +307,10 @@ async def run_generate_story(work_id: int) -> None:
             return
         _ensure_not_cancelled(work_id)
 
-        result = await generate_story(work.inspiration)
+        result = await generate_story(
+            work.inspiration or "",
+            freeform=(work.source or "") == "random",
+        )
         _ensure_not_cancelled(work_id)
         work = db.get(Work, work_id)
         if not work:

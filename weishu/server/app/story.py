@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import random
 import re
 from typing import Any
 
@@ -57,35 +56,16 @@ _TITLE_HOOK_MARKERS = (
     "...",
 )
 
-_TIMELINE_MARKERS = (
-    "小时候",
-    "那年",
-    "那时",
-    "童年",
-    "记得",
-    "如今",
-    "现在",
-    "后来",
-    "那天",
-    "以前",
-    "长大",
-    "当年",
-    "那会儿",
-    "昨天",
-    "今晚",
-    "昨夜",
-    "清晨",
-)
-
 STORY_SYSTEM = """你是今日头条/抖音「亲情怀旧图文微故事」编剧。
 目标：写出让人忍不住在评论区接自己经历的短故事，而不是讲道理。
 
 硬性规则：
-1. 口语、有画面、像真人回忆；适度虚构可以，但要像真事。
-2. 结构必须带钩子（优先用「双时间线」）：
-   - 现在：一件不合时宜/好笑/心酸的小事（买水果、深夜分享、叫醒家人…）
-   - 闪回：童年同源记忆（同一动作换道具/场景）
-   - 收束：身份对调后，用「未说尽的想象」收尾，不要下结论
+1. 口语、有画面、像真人经历；适度虚构可以，但要像真事。
+2. 结构必须带钩子（单线叙事即可，不要为了怀旧硬插「小时候」闪回）：
+   - 开场：一件不合时宜/好笑/心酸的具体小事（物件+反常动作/异常时刻）
+   - 推进：把怎么回事说清，情绪克制，靠细节不靠说教
+   - 收束：停在未说尽的画面/物件上，用共鸣疑问句收尾，不要下结论
+   - 可选：若素材本身含回忆可写，但禁止为凑结构强行童年对比
 3. 标题必须是发布钩子（硬性，会程序验收）：
    - 20字以内；必须含具体物件/动作或异常时刻，让人想点开
    - 至少带一种钩子信号：反转（却/原来/没想到）、异常时间（半夜/凌晨）、半截悬念（…/？）、身份错位
@@ -104,7 +84,7 @@ STORY_SYSTEM = """你是今日头条/抖音「亲情怀旧图文微故事」编�
 JSON 字段：
 {
   "title": "带钩子的悬念标题，20字内，含物件/动作/反转，忌鸡汤词",
-  "story": "完整故事正文，400～900字，分段用\\n\\n；必须含现在与过去线索；最后一段须含共鸣疑问句（带？）",
+  "story": "完整故事正文，400～900字，分段用\\n\\n；单线叙事即可，勿强行童年闪回；最后一段须含共鸣疑问句（带？）",
   "topics": ["话题1", "话题2", "话题3"],
   "hook": "一句话说明评论区可能被勾起的共鸣点（必填，给编辑看，不要写进正文）",
   "ending_image": "结尾留给读者想象的那一帧画面（必填一句，勿说教）"
@@ -144,14 +124,14 @@ SPLIT_SYSTEM = """你是图文分镜编剧。把已审定的故事拆成手机�
 1. 卡片数量（硬性）：必须正好等于给定张数（默认 12）；不要多也不要少。
 2. characters：一条定妆串，全组复用。必须写清每人：称呼｜年龄段｜发型发色｜脸型体型｜上衣颜色款式｜裤子/裙子｜标志道具。
    - 当代「父亲」默认中年（约 45～55），短发微白即可，禁止白发苍苍、驼背老翁。
-   - 「我」若成年：定妆称呼统一用「成年我」（勿写成年儿子）；童年闪回用「童年我」，两套写清，勿混用。
-   - 例：父亲｜约50｜短寸微白｜圆脸｜旧蓝夹克灰裤；成年我｜约28｜短黑发｜灰T恤；童年我｜约8｜黑发微翘｜白背心短裤。
+   - 「我」若成年：定妆称呼统一用「成年我」（勿写成年儿子）。故事若出现儿时「我」才另写「童年我」，勿为闪回硬凑。
+   - 例：父亲｜约50｜短寸微白｜圆脸｜旧蓝夹克灰裤；成年我｜约28｜短黑发｜灰T恤。
    - 分镜「本镜仅出现」里的称呼必须与 characters 定妆称呼一致（可用别名：爸爸=父亲，但优先写定妆原名）。
-3. caption：1～2 句旁白（极少 3 句），口语、具体、有情绪；像回忆口述，不要长段落。
+3. caption：1～2 句旁白（极少 3 句），口语、具体、有情绪；像当面口述，不要长段落。
    - 禁止鸡汤说教口号。
    - 第 1 张（硬性）：抛日常异常/事故钩子（物件+反常动作），字少冲击大；禁止开场抒情或环境描写。
      正例：「凌晨一点，我妈往我包里塞切好的**水果**。」；反例：「那是一个平常的夜晚。」
-   - 第 2～3 张把「怎么回事」说清；中段可闪回一次；倒数第二张可只留感官余韵。
+   - 第 2～3 张把「怎么回事」说清；中段按故事推进即可，勿强行童年闪回；倒数第二张可只留感官余韵。
    - 关键词标红（硬性）：每张用 **词** 包住 2～4 处「具体物件/动作/感官词」（如 **切洋葱**、**创可贴**、**铁皮盒**）；
      只包词不包整句；勿滥用；无物件时可标关键动词短语（如 **还留着**）。后期压字会暗红+下划线。
    - 最后一张 caption（硬性）：须以共鸣疑问句收尾（带「？」），问具体物件/画面，勾评论区续写；
@@ -331,8 +311,6 @@ def validate_story_payload(
         soup = _find_soup(story)
         if soup:
             issues.append(f"正文含鸡汤词「{soup}」")
-        if not any(m in story for m in _TIMELINE_MARKERS):
-            issues.append("正文缺少双时间线线索（现在/过去标记）")
         last = story.split("\n\n")[-1].strip() if story else ""
         last_soup = _find_soup(last)
         if last_soup:
@@ -347,27 +325,7 @@ def validate_story_payload(
     return issues
 
 
-# 随机一篇时抽一条由头，再交给生成；不是成品故事
-RANDOM_SPARKS = (
-    "小时候爸深夜带回一截甘蔗，当了爸爸后我才懂那晚",
-    "妈妈把剩菜热了三遍，说等我回来再吃",
-    "柜顶铁皮盒里只剩两块发潮的饼干",
-    "凌晨三点，老爸的语音说水果到了，让我下楼拿",
-    "搬家时翻出小学的旧饭盒，盖子还是弯的",
-    "下雨天，奶奶把我的布鞋塞进灶膛边烤",
-    "爸把电视音量拧到几乎听不见，说怕吵醒我",
-    "过年那晚，妈妈把压岁钱又塞回我枕头下",
-    "工位上忽然想起小时候竹床的吱呀声",
-    "门口的灯一直亮着，像很多年前等我放学",
-    "弟弟把我小时候的拖鞋洗了，晾在阳台",
-    "菜市场收摊，爸还在挑那袋最便宜的苹果",
-    "出差前一晚，妈妈把切好的水果装进我的包",
-    "旧闹钟响了，爸已经在厨房把粥熬上",
-)
-
-
-def pick_random_spark() -> str:
-    return random.choice(RANDOM_SPARKS)
+FREEFORM_INSPIRATION = "（模型自由发挥）"
 
 
 def normalize_manual_story(
@@ -420,12 +378,18 @@ def _parse_story_data(data: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _rewrite_title_only(inspiration: str, story: str, bad_title: str, issues: list[str]) -> str:
+    insp = (inspiration or "").strip()
+    insp_line = (
+        f"来源说明：{insp}\n"
+        if insp and insp != FREEFORM_INSPIRATION
+        else "来源：模型自由成稿（无用户灵感）。\n"
+    )
     data = await chat_json(
         system=TITLE_REWRITE_SYSTEM,
         user=(
             f"原标题不合格：{bad_title}\n"
             f"原因：{'；'.join(issues)}\n"
-            f"用户灵感：{inspiration.strip()}\n"
+            f"{insp_line}"
             f"故事正文（供提炼钩子，勿改写正文）：\n{story[:1200]}"
         ),
         purpose="story_title",
@@ -471,9 +435,31 @@ async def _rewrite_opening_caption(
     return str(data.get("caption") or "").strip()
 
 
-async def generate_story(inspiration: str) -> dict[str, Any]:
-    """生成故事；标题/钩子硬验收，整篇最多 3 次，标题可再单改 1 次。"""
+def _story_user_prompt(inspiration: str, *, freeform: bool, retry_hint: str = "") -> str:
+    """有灵感则顺着灵感写；随机/自由发挥则直接让模型成稿，不经过写死由头。"""
+    insp = (inspiration or "").strip()
+    if freeform or not insp or insp == FREEFORM_INSPIRATION:
+        return (
+            "请直接写一篇符合上述规则的亲情图文微故事。"
+            "不要依赖外部灵感句，也不要套用固定由头模板；"
+            "自行选定具体人物关系、物件与异常时刻，单线叙事推进；"
+            "题材尽量新鲜，避免千篇一律的「小时候对比」。"
+            f"{retry_hint}"
+        )
+    return f"用户灵感：\n{insp}{retry_hint}"
+
+
+async def generate_story(
+    inspiration: str = "",
+    *,
+    freeform: bool = False,
+) -> dict[str, Any]:
+    """生成故事；标题/钩子硬验收，整篇最多 3 次，标题可再单改 1 次。
+
+    freeform=True（随机一篇）：不写死灵感列表，由模型直接成稿。
+    """
     inspiration = (inspiration or "").strip()
+    freeform = bool(freeform) or not inspiration or inspiration == FREEFORM_INSPIRATION
     last_issues: list[str] = ["未生成"]
     result: dict[str, Any] | None = None
 
@@ -487,7 +473,7 @@ async def generate_story(inspiration: str) -> dict[str, Any]:
             )
         data = await chat_json(
             system=STORY_SYSTEM,
-            user=f"用户灵感：\n{inspiration}{retry_hint}",
+            user=_story_user_prompt(inspiration, freeform=freeform, retry_hint=retry_hint),
             purpose="story",
         )
         parsed = _parse_story_data(data)

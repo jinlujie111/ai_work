@@ -18,7 +18,7 @@ from ..schemas import (
     WorkListOut,
     WorkOut,
 )
-from ..story import normalize_manual_story, pick_random_spark
+from ..story import FREEFORM_INSPIRATION, normalize_manual_story
 from ..cards_util import count_failed, count_ready
 from ..job_control import claim_work_status, clear_cancel, maybe_recover_stale, request_cancel
 from ..service import (
@@ -87,9 +87,10 @@ async def create_work(
         return WorkOut.from_orm_work(work)
 
     if mode == "random":
-        inspiration = pick_random_spark()
+        # 不写死灵感列表：直接让模型按 STORY_SYSTEM 成稿
+        inspiration = FREEFORM_INSPIRATION
         source = "random"
-        progress = "已抽到由头，正在写故事…"
+        progress = "正在由模型直接写故事…"
     elif mode == "inspiration":
         inspiration = body.inspiration.strip()
         if len(inspiration) < 2:
