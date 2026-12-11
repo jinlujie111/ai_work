@@ -92,18 +92,19 @@ STORY_SYSTEM = """你是今日头条/抖音「亲情怀旧图文微故事」编�
    - 禁止鸡汤抽象标题与禁词：珍惜父母、父爱如山、感恩、别等失去、其实爱一直都在、岁月静好…
    - 正例：半夜被老爸的水果电话叫醒；买水果时忽然想起铁皮盒；他把我喊醒，像很多年前
    - 反例：父爱如山；要珍惜父母；温暖的家；一份迟到的理解
-4. 禁止鸡汤说教：不要写上述禁词与「你呢？你会懂吗？」类说教收尾；不要口号、金句排比。
-5. 结尾必须留想象空间（硬性）：
-   - 停在具体感官/画面上，让读者自己补全
-   - 可用：忽然想起、好像又听见、那味道还在、门口的灯还亮着…
-   - 不要把情感解释满，不要道德答案
+4. 禁止鸡汤说教：不要写上述禁词；不要口号、金句排比。
+5. 结尾必须「画面留白 + 共鸣疑问句」（硬性，会程序验收）：
+   - 最后一段停在具体感官/物件上，并以带「？」的短问句收束，方便评论区接自己的经历
+   - 问物件/画面/记忆，勿问道德：正例「你家那盏灯，还亮着吗？」「铁皮盒里，你放的是什么？」
+   - 禁止说教问：你呢？你会懂吗？请珍惜…是不是该多回家…
+   - 不要把情感解释满，不要给道德答案
 6. 平台友好：不涉政、不猎奇虐待、不贩卖极端苦难；温暖、克制、可转发。
 7. 只输出 JSON，不要 Markdown。
 
 JSON 字段：
 {
   "title": "带钩子的悬念标题，20字内，含物件/动作/反转，忌鸡汤词",
-  "story": "完整故事正文，400～900字，分段用\\n\\n；必须含现在与过去线索；最后一段留白可想象",
+  "story": "完整故事正文，400～900字，分段用\\n\\n；必须含现在与过去线索；最后一段须含共鸣疑问句（带？）",
   "topics": ["话题1", "话题2", "话题3"],
   "hook": "一句话说明评论区可能被勾起的共鸣点（必填，给编辑看，不要写进正文）",
   "ending_image": "结尾留给读者想象的那一帧画面（必填一句，勿说教）"
@@ -114,6 +115,14 @@ TITLE_REWRITE_SYSTEM = """你是头条/抖音图文标题编辑。只改写标�
 硬性：20字内；含具体物件或动作或异常时刻；带反转/悬念信号（却/原来/半夜/？/…等）；
 禁止鸡汤词（父爱如山、珍惜父母、感恩、别等失去、岁月静好等）。
 只输出 JSON：{"title":"..."}
+"""
+
+CAPTION_END_REWRITE_SYSTEM = """你是图文末卡旁白编辑。只改写最后一张 caption，使它以共鸣疑问句收尾。
+硬性：1～2 句；须含「？」；问具体物件/画面/记忆，方便评论区接自己的经历；
+禁止说教问（你呢？你会懂吗？请珍惜…）；禁止鸡汤口号。
+关键词：用 **词** 包住 1～3 处具体物件/动作（后期压字暗红标亮），勿整句加粗。
+正例：门口的**灯**还亮着。你家那盏，还**亮着**吗？
+只输出 JSON：{"caption":"..."}
 """
 
 SPLIT_SYSTEM = """你是图文分镜编剧。把已审定的故事拆成手机轮播卡：版式是「上字下图」。
@@ -131,7 +140,11 @@ SPLIT_SYSTEM = """你是图文分镜编剧。把已审定的故事拆成手机�
    - 分镜「本镜仅出现」里的称呼必须与 characters 定妆称呼一致（可用别名：爸爸=父亲，但优先写定妆原名）。
 3. caption：1～2 句旁白（极少 3 句），口语、具体、有情绪；像回忆口述，不要长段落。
    - 禁止鸡汤说教口号；前几镜抛日常异常；中段可闪回。
-   - 最后 1～2 镜只留感官余韵，不解释含义。
+   - 关键词标红（硬性）：每张用 **词** 包住 2～4 处「具体物件/动作/感官词」（如 **切洋葱**、**创可贴**、**铁皮盒**）；
+     只包词不包整句；勿滥用；无物件时可标关键动词短语（如 **还留着**）。后期压字会暗红+下划线。
+   - 最后一张 caption（硬性）：须以共鸣疑问句收尾（带「？」），问具体物件/画面，勾评论区续写；
+     正例：「门口的**灯**还亮着。你家那盏，还**亮着**吗？」；
+     反例：「你呢？」「你会懂吗？」「请珍惜父母」。倒数第二张可只留感官余韵。
 4. image_prompt（只写场景内容，中文一句，约 40～100 字）：
    必须写清：谁（必须用定妆称呼）+ 一个主动作姿态 + 具体地点与关键道具 + 光线时间（清晨/傍晚/室内灯等）。
    - 句首用「本镜仅出现：A」或「本镜仅出现：A、B」点名出场者；称呼与 characters 一致；未点名者本镜不要出现。
@@ -158,36 +171,70 @@ def _find_soup(text: str) -> str | None:
     return None
 
 
+_CONCRETE_HOOK_WORDS = (
+    "电话",
+    "水果",
+    "盒子",
+    "饼干",
+    "柜子",
+    "竹床",
+    "门口",
+    "灯",
+    "钥匙",
+    "饭盒",
+    "拖鞋",
+    "闹钟",
+    "微信",
+    "语音",
+    "买",
+    "喊",
+    "醒",
+    "寄",
+    "翻",
+    "打开",
+    "煮",
+    "等",
+    "拉链",
+    "行李",
+    "洋葱",
+    "指甲",
+    "筷子",
+    "鞋",
+    "粥",
+    "压岁钱",
+    "甘蔗",
+)
+
+_PREACHY_Q = re.compile(r"(你呢\s*[？?]|你会懂吗|请珍惜|一定要陪|是不是该|多回家看看)")
+
+
 def _title_has_hook_signal(title: str) -> bool:
     t = (title or "").strip()
     if any(m in t for m in _TITLE_HOOK_MARKERS):
         return True
     # 具体物件/动作的弱信号：含常见生活名词或动词叠用
-    concrete = (
-        "电话",
-        "水果",
-        "盒子",
-        "饼干",
-        "柜子",
-        "竹床",
-        "门口",
-        "灯",
-        "钥匙",
-        "饭盒",
-        "拖鞋",
-        "闹钟",
-        "微信",
-        "语音",
-        "买",
-        "喊",
-        "醒",
-        "寄",
-        "翻",
-        "打开",
-        "煮",
-        "等",
-    )
-    return sum(1 for c in concrete if c in t) >= 2
+    return sum(1 for c in _CONCRETE_HOOK_WORDS if c in t) >= 2
+
+
+def validate_resonance_question(text: str, *, label: str = "结尾") -> list[str]:
+    """共鸣疑问句：须有？、禁说教问、尽量落到物件/画面。"""
+    from .compose import strip_caption_marks
+
+    issues: list[str] = []
+    t = strip_caption_marks(text or "").strip()
+    if not t:
+        issues.append(f"缺少{label}")
+        return issues
+    if "？" not in t and "?" not in t:
+        issues.append(f"{label}须含「？」共鸣疑问句（问物件/画面，勿说教）")
+        return issues
+    if _PREACHY_Q.search(t):
+        issues.append(f"{label}含说教式提问（禁用你呢/你会懂吗/请珍惜等）")
+    if not any(w in t for w in _CONCRETE_HOOK_WORDS) and not re.search(
+        r"(还|哪|什么|谁).{0,12}[？?]", t
+    ):
+        issues.append(f"{label}疑问句宜落到具体物件或画面")
+    return issues
 
 
 def validate_story_payload(
@@ -230,8 +277,7 @@ def validate_story_payload(
         last_soup = _find_soup(last)
         if last_soup:
             issues.append(f"结尾段含鸡汤词「{last_soup}」")
-        if re.search(r"(你呢|你会懂吗|请珍惜|一定要陪)", last):
-            issues.append("结尾段含说教式提问/口号")
+        issues.extend(validate_resonance_question(last, label="故事结尾段"))
 
     if not hook or len(hook) < 6:
         issues.append("缺少可用的 hook（编辑共鸣点）")
@@ -327,6 +373,25 @@ async def _rewrite_title_only(inspiration: str, story: str, bad_title: str, issu
     return str(data.get("title") or "").strip()
 
 
+async def _rewrite_last_caption(
+    title: str,
+    story: str,
+    old_caption: str,
+    issues: list[str],
+) -> str:
+    data = await chat_json(
+        system=CAPTION_END_REWRITE_SYSTEM,
+        user=(
+            f"原末卡旁白不合格：{old_caption}\n"
+            f"原因：{'；'.join(issues)}\n"
+            f"标题：{title}\n"
+            f"故事（供提炼物件问句，勿复述全文）：\n{story[:800]}"
+        ),
+        purpose="caption_end",
+    )
+    return str(data.get("caption") or "").strip()
+
+
 async def generate_story(inspiration: str) -> dict[str, Any]:
     """生成故事；标题/钩子硬验收，整篇最多 3 次，标题可再单改 1 次。"""
     inspiration = (inspiration or "").strip()
@@ -339,7 +404,7 @@ async def generate_story(inspiration: str) -> dict[str, Any]:
             retry_hint = (
                 f"\n\n【第{attempt}次，上次未过验收】必须修正：\n- "
                 + "\n- ".join(last_issues)
-                + "\n标题务必带钩子信号；hook 与 ending_image 必填。"
+                + "\n标题务必带钩子信号；最后一段须含共鸣疑问句（带？）；hook 与 ending_image 必填。"
             )
         data = await chat_json(
             system=STORY_SYSTEM,
@@ -478,7 +543,7 @@ async def split_story_to_cards(title: str, story: str) -> tuple[str, list[dict]]
         system=SPLIT_SYSTEM,
         user=(
             f"卡片数量请控制在 {lo}～{hi} 张。\n"
-            f"上字下图：caption 短、有钩子、不说教。\n"
+            f"上字下图：caption 短、有钩子、不说教；最后一张 caption 必须带「？」共鸣疑问句。\n"
             f"每条 image_prompt 只写场景：谁+动作+地点道具+光线；不要写画风技法；"
             f"禁止温馨/感人等空词；禁止图内字幕；长度大约 40～100 字。\n"
             f"标题：{title}\n\n故事：\n{story}"
@@ -519,7 +584,7 @@ async def split_story_to_cards(title: str, story: str) -> tuple[str, list[dict]]
             system=SPLIT_SYSTEM,
             user=(
                 f"上次只拆出 {len(cards)} 张，不合格。必须拆出 {lo}～{hi} 张（优先 12～14）。\n"
-                f"上字下图：caption 短、有钩子、不说教。\n"
+                f"上字下图：caption 短、有钩子、不说教；最后一张 caption 必须带「？」共鸣疑问句。\n"
                 f"每条 image_prompt 只写场景：谁+动作+地点道具+光线；不要写画风技法。\n"
                 f"标题：{title}\n\n故事：\n{story}"
             ),
@@ -560,4 +625,23 @@ async def split_story_to_cards(title: str, story: str) -> tuple[str, list[dict]]
     ]
     if missing_cast:
         logger.warning("cards still missing cast prefix after enrich: %s", missing_cast[:8])
+
+    # 末卡旁白：共鸣疑问句硬验收，失败则单改一次
+    last_cap = str(cards[-1].get("caption") or "")
+    end_issues = validate_resonance_question(last_cap, label="末卡旁白")
+    if end_issues:
+        logger.warning("last caption reject: %s | %s", end_issues, last_cap[:40])
+        try:
+            new_cap = await _rewrite_last_caption(title, story, last_cap, end_issues)
+            if new_cap and not validate_resonance_question(new_cap, label="末卡旁白"):
+                cards[-1]["caption"] = new_cap
+                logger.info("last caption rewrite ok: %s", new_cap[:40])
+            else:
+                still = validate_resonance_question(new_cap or last_cap, label="末卡旁白")
+                raise LLMError("末卡旁白未过共鸣疑问验收：" + "；".join(still[:4]))
+        except LLMError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise LLMError(f"末卡旁白改写失败：{exc}") from exc
+
     return characters, cards

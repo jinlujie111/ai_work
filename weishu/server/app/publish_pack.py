@@ -7,10 +7,15 @@ import threading
 import zipfile
 from pathlib import Path
 
+from .compose import strip_caption_marks
 from .config import WORKS_DIR
 from .models import Work
 
 logger = logging.getLogger("weishu.publish")
+
+
+def _plain_caption(caption: object) -> str:
+    return strip_caption_marks(str(caption or "")).strip()
 
 PUBLISH_README = """# 微述发文步骤（半自动）
 
@@ -137,7 +142,7 @@ def _build_publish_zip_locked(work: Work) -> Path:
         "warning": warning,
         "ai_disclosure": "本内容含 AI 辅助生成的文案与插画，请按平台要求声明。",
         "caption_join": "\n\n".join(
-            str(c.get("caption") or "").strip() for c in cards if c.get("caption")
+            _plain_caption(c.get("caption")) for c in cards if c.get("caption")
         ),
     }
     (publish / "meta.json").write_text(

@@ -143,6 +143,31 @@ def main() -> None:
         assert dest.exists() and dest.stat().st_size > 1000
     print("placeholder font ok")
 
+    from app.compose import (
+        compose_caption,
+        ensure_caption_marks,
+        strip_caption_marks,
+    )
+    from PIL import Image as _PILCompose
+
+    assert strip_caption_marks("门口的**灯**还亮着") == "门口的灯还亮着"
+    auto = ensure_caption_marks("昨晚切洋葱，刀一滑。")
+    assert "**切洋葱**" in auto, auto
+    with tempfile.TemporaryDirectory() as td:
+        raw = Path(td) / "raw.png"
+        out = Path(td) / "out.jpg"
+        _PILCompose.new("RGB", (800, 900), (220, 210, 200)).save(raw)
+        compose_caption(
+            raw,
+            out,
+            "昨晚**切洋葱**，刀一滑。你家药箱里，**还留着**那种创可贴吗？",
+        )
+        assert out.exists() and out.stat().st_size > 2000
+        # 暖纸底：左上角不应是纯白
+        sample = _PILCompose.open(out).convert("RGB").getpixel((20, 20))
+        assert sample[0] > 240 and sample[2] < 250, sample
+    print("compose keyword accent ok")
+
     # OpenAPI 含 logout / media；且不再整目录挂载 works
     schema = app.openapi()
     paths = set((schema.get("paths") or {}).keys())
@@ -253,17 +278,16 @@ def main() -> None:
     assert "/api/works/{work_id}/lookbook/regen" in schema_paths
     print("lookbook routes ok")
 
-    from app.story import validate_story_payload
+    from app.story import validate_resonance_question, validate_story_payload
 
     bad = validate_story_payload("父爱如山", "短", "", "")
     assert any("鸡汤" in x or "标题" in x for x in bad), bad
-    good_story = (
-        "现在半夜，电话响了，是老爸说水果到了。\n\n"
-        "小时候他也这样，把铁皮盒从柜顶翻下来，塞给我两块饼干。\n\n"
-        "门口的灯还亮着，那味道好像还在。"
-    )
-    # 凑够长度
-    good_story = (good_story + "那天夜里风不大，院子里安静。") * 8
+    body = (
+        "现在半夜，电话响了，是老爸说水果到了。"
+        "小时候他也这样，把铁皮盒从柜顶翻下来，塞给我两块饼干。"
+        "那天夜里风不大，院子里安静。"
+    ) * 6
+    good_story = body + "\n\n门口的灯还亮着。你家那盏，还亮着吗？"
     ok = validate_story_payload(
         "半夜被老爸的水果电话叫醒",
         good_story,
@@ -271,6 +295,17 @@ def main() -> None:
         "门口暖灯与未接的下一通电话",
     )
     assert ok == [], ok
+    no_q = validate_story_payload(
+        "半夜被老爸的水果电话叫醒",
+        body + "\n\n门口的灯还亮着，那味道好像还在。",
+        "被父母的深夜关心突然戳到",
+        "门口暖灯与未接的下一通电话",
+    )
+    assert any("？" in x or "疑问" in x for x in no_q), no_q
+    preachy = validate_resonance_question("你会懂吗？", label="末卡旁白")
+    assert preachy, preachy
+    cap_ok = validate_resonance_question("铁皮盒里，你放的是什么？", label="末卡旁白")
+    assert cap_ok == [], cap_ok
     weak_title = validate_story_payload(
         "温暖的家",
         good_story,

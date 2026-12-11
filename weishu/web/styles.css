@@ -725,6 +725,14 @@ body {
   overflow: hidden;
 }
 
+.card-mini .cap .cap-kw {
+  color: #a8302a;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1.5px;
+  font-weight: 600;
+}
+
 .card-mini img,
 .card-mini .ph {
   display: block;

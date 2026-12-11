@@ -118,6 +118,12 @@
       .replace(/"/g, "&quot;");
   }
 
+  /** 旁白 **关键词** → 暗红标亮（与成片压字一致） */
+  function formatCaptionHtml(s) {
+    const esc = escapeHtml(s || "");
+    return esc.replace(/\*\*(.+?)\*\*/g, '<span class="cap-kw">$1</span>');
+  }
+
   function statusLabel(s) {
     const map = {
       draft: "草稿",
@@ -576,7 +582,7 @@
                   <button type="button" class="ghost" data-act="regen-card" data-index="${c.index}">重画</button>
                 </div>`;
           return `<article class="card-mini" data-ready="${isReady ? "1" : "0"}">
-            <div class="cap">${escapeHtml(c.caption || "")}</div>
+            <div class="cap">${formatCaptionHtml(c.caption || "")}</div>
             ${img}${btns}
           </article>`;
         })
