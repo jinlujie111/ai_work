@@ -320,7 +320,7 @@
     } else if (s === "cards_failed") {
       setRunBadge("failed", "部分出图失败", progress || "可单卡重画或整组重来");
     } else if (s === "publish_ready") {
-      setRunBadge("idle", "可发平台", "头条微头条 / 抖音图文：复制 → 存图 → App 粘贴");
+      setRunBadge("idle", "可发平台", "头条 / 抖音：复制 → 一键导出 → App 选图");
     } else if (s === "done") {
       setRunBadge("idle", "已完成", "这组已标记发布完成");
     } else {
@@ -629,7 +629,7 @@
           icon: "↑",
           label: s === "done" ? "已标记发布完成" : "发布素材已就绪",
           meta: statusLabel(s),
-          result: "右侧可选头条 / 抖音，分别复制文案并存图",
+          result: "右侧可选头条 / 抖音：复制文案 → 一键导出全部",
           bodyHtml: `<p class="muted">个人号无官方直发：头条发微头条、抖音发图文，均在 App/创作后台人工粘贴。不要用模拟点击代发。</p>
             <div class="actions">
               <button type="button" class="primary" data-act="focus-publish">打开右侧发布</button>
@@ -1051,8 +1051,15 @@
     }
     const tip = $("album-sheet-tip");
     if (tip) {
-      tip.textContent =
-        "小米：长按大图 →「保存图片」或「添加到相册」。存完点「下一张」，按 01→末张顺序保存。系统分享可选。";
+      tip.textContent = albumSheet.partial
+        ? "长按大图 →「保存图片 / 添加到相册」；或点单张分享。"
+        : "优先「一键分享全部到系统」选相册/文件；不行再长按单张保存。";
+    }
+    const shareAll = $("album-sheet-share-all");
+    if (shareAll) {
+      const showAll = !albumSheet.partial && items.length > 1;
+      shareAll.hidden = !showAll;
+      shareAll.style.display = showAll ? "" : "none";
     }
   }
 
@@ -1103,85 +1110,223 @@
     return false;
   }
 
+  function shareExportText(hintPlat) {
+    return hintPlat === "douyin"
+      ? "保存到相册后按 01→末张顺序打开抖音发图文"
+      : "保存到相册后按 01→末张顺序打开今日头条发微头条";
+  }
+
+  /** Web Share 一次甩出全部成片（安卓 Chrome/部分国产浏览器可选相册/文件） */
+  async function shareAllFiles(files, hintPlat) {
+    if (!files || !files.length || !navigator.share || !navigator.canShare) {
+      return "unsupported";
+    }
+    const payload = {
+      files,
+      title: (currentWork && currentWork.title) || "微述图集",
+      text: shareExportText(hintPlat),
+    };
+    try {
+      if (!navigator.canShare({ files })) return "unsupported";
+      await navigator.share(payload);
+      return "ok";
+    } catch (e) {
+      if (e && e.name === "AbortError") return "abort";
+      // 部分机型 canShare(全量) 过严，再试单张确认能力后仍算失败
+      console.warn("shareAllFiles failed", e);
+      return "failed";
+    }
+  }
+
+  /** 桌面 Chrome：选文件夹一次写入全部 JPG */
+  async function saveAllToDirectory(files) {
+    if (!files || !files.length || !window.showDirectoryPicker) return false;
+    try {
+      const dir = await window.showDirectoryPicker({ mode: "readwrite" });
+      for (const f of files) {
+        const handle = await dir.getFileHandle(f.name, { create: true });
+        const writable = await handle.createWritable();
+        await writable.write(f);
+        await writable.close();
+      }
+      return true;
+    } catch (e) {
+      if (e && e.name === "AbortError") return false;
+      console.warn("saveAllToDirectory failed", e);
+      return false;
+    }
+  }
+
+  async function downloadAllFiles(files) {
+    for (const f of files) {
+      const obj = URL.createObjectURL(f);
+      const a = document.createElement("a");
+      a.href = obj;
+      a.download = f.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(obj), 1500);
+      await new Promise((r) => setTimeout(r, 220));
+    }
+  }
+
+  function setExportBusy(busy, label) {
+    ["btn-share-images", "btn-share-images-dy"].forEach((id) => {
+      const btn = $(id);
+      if (!btn) return;
+      if (busy) {
+        if (!btn.dataset.label) btn.dataset.label = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = label || "导出中…";
+      } else {
+        btn.disabled = false;
+        btn.textContent = btn.dataset.label || "一键导出全部";
+      }
+    });
+  }
+
+  async function ensureReadyCardsForExport() {
+    if (!currentWork) return [];
+    let cards = currentWork.cards || [];
+    let withComposed = cards.filter(cardReady).length;
+    if (!withComposed && cards.some((c) => c.raw_image_url && !cardFailed(c))) {
+      await api(`/api/works/${currentId}/cards/recompose`, { method: "POST" });
+      await refreshWork(currentId, false);
+      cards = currentWork.cards || [];
+      withComposed = cards.filter(cardReady).length;
+    }
+    const readyCards = (cards || []).filter((c) => cardReady(c) && c.image_url);
+    if (!readyCards.length) {
+      throw new Error(
+        withComposed
+          ? "成片下载失败，请刷新后重试"
+          : "还没有可导出的成片。请先出图完成，再点「补压旁白」。"
+      );
+    }
+    return readyCards;
+  }
+
+  function attachFilesToAlbumSheet(files) {
+    const map = new Map();
+    (files || []).forEach((f) => {
+      const m = String(f.name || "").match(/^(\d+)/);
+      if (m) map.set(Number(m[1]), f);
+    });
+    (albumSheet.items || []).forEach((it) => {
+      if (!it.file && map.has(it.index)) it.file = map.get(it.index);
+    });
+  }
+
+  /** 一键导出：优先系统分享全部 → 选文件夹写入 → 逐张下载 / 长按底板 */
   async function shareImagesFlow(hintPlat) {
     if (!currentWork) return;
+    setExportBusy(true, "准备成片…");
     try {
-      let cards = currentWork.cards || [];
-      let withComposed = cards.filter(cardReady).length;
-      if (!withComposed && cards.some((c) => c.raw_image_url && !cardFailed(c))) {
-        await api(`/api/works/${currentId}/cards/recompose`, { method: "POST" });
-        await refreshWork(currentId, false);
-        cards = currentWork.cards || [];
-        withComposed = cards.filter(cardReady).length;
-      }
-      const readyCards = (cards || []).filter((c) => cardReady(c) && c.image_url);
-      if (!readyCards.length) {
+      const readyCards = await ensureReadyCardsForExport();
+      setExportBusy(true, `拉取 ${readyCards.length} 张…`);
+      const files = await fetchCardImageFiles(readyCards);
+      if (!files.length) throw new Error("成片下载失败，请刷新后重试");
+
+      const plat = hintPlat === "douyin" ? "douyin" : "toutiao";
+
+      setExportBusy(true, "唤起系统分享…");
+      const shared = await shareAllFiles(files, hintPlat);
+      if (shared === "ok") {
+        markPubStep(plat, "images");
         alert(
-          withComposed
-            ? "成片下载失败，请刷新后重试"
-            : "还没有可分享的成片。请先出图完成，再点「补压旁白」或存到相册。"
+          `已唤起系统分享（${files.length} 张）。请选「相册 / 图库 / 文件 / 下载」一次收下；再按 01→末张顺序上传。`
+        );
+        return;
+      }
+      if (shared === "abort") return;
+
+      if (!isMobileLike()) {
+        setExportBusy(true, "写入文件夹…");
+        const saved = await saveAllToDirectory(files);
+        if (saved) {
+          markPubStep(plat, "images");
+          alert(`已把 ${files.length} 张按序号写入所选文件夹。`);
+          return;
+        }
+        setExportBusy(true, "下载中…");
+        await downloadAllFiles(files);
+        markPubStep(plat, "images");
+        alert(
+          `已触发 ${files.length} 张下载（浏览器可能提示「下载多个文件」一次即可）。也可用下方 ZIP。`
         );
         return;
       }
 
-      // 手机（含小米）：先开长按底板（HTTP 图）；后台再预取 File 供「系统分享」
-      if (isMobileLike()) {
-        await openAlbumSheet(readyCards, [], hintPlat);
-        fetchCardImageFiles(readyCards)
-          .then((files) => {
-            const map = new Map();
-            (files || []).forEach((f) => {
-              const m = String(f.name || "").match(/^(\d+)/);
-              if (m) map.set(Number(m[1]), f);
-            });
-            (albumSheet.items || []).forEach((it) => {
-              if (!it.file && map.has(it.index)) it.file = map.get(it.index);
-            });
-          })
-          .catch((e) => console.warn("prefetch files for share button failed", e));
-        return;
-      }
-
-      const files = await fetchCardImageFiles(readyCards);
-      if (!files.length) {
-        alert("成片下载失败，请刷新后重试");
-        return;
-      }
-
-      const shareText =
-        hintPlat === "douyin"
-          ? "按序号保存到相册后，打开抖音发图文上传"
-          : "按序号保存到相册后，打开今日头条发微头条上传";
-
-      // 桌面：尝试分享，否则触发下载
-      try {
-        if (navigator.canShare && navigator.canShare({ files })) {
-          await navigator.share({
-            files,
-            title: currentWork.title || "微述图集",
-            text: shareText,
-          });
-          markPubStep(hintPlat === "douyin" ? "douyin" : "toutiao", "images");
-          return;
-        }
-      } catch (_) {
-        /* fall through */
-      }
-      for (const f of files) {
-        const obj = URL.createObjectURL(f);
-        const a = document.createElement("a");
-        a.href = obj;
-        a.download = f.name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(obj), 1500);
-        await new Promise((r) => setTimeout(r, 250));
-      }
-      markPubStep(hintPlat === "douyin" ? "douyin" : "toutiao", "images");
-      alert("已按顺序下载。手机请用「存到手机相册」长按保存到图库。");
+      // 手机不支持多文件分享：底板 + 仍可点「一键分享全部」重试
+      await openAlbumSheet(readyCards, files, hintPlat);
+      attachFilesToAlbumSheet(files);
+      alert(
+        "当前浏览器不便一次写入相册。已打开底板：优先点「一键分享全部到系统」；仍不行再逐张长按保存。"
+      );
     } catch (e) {
       alert(e.message || String(e));
+    } finally {
+      setExportBusy(false);
+    }
+  }
+
+  /** 仅打开逐张长按底板（兜底） */
+  async function openAlbumSheetFlow(hintPlat) {
+    if (!currentWork) return;
+    try {
+      const readyCards = await ensureReadyCardsForExport();
+      await openAlbumSheet(readyCards, [], hintPlat);
+      fetchCardImageFiles(readyCards)
+        .then((files) => attachFilesToAlbumSheet(files))
+        .catch((e) => console.warn("prefetch files for album sheet failed", e));
+    } catch (e) {
+      alert(e.message || String(e));
+    }
+  }
+
+  async function shareAllFromAlbumSheet() {
+    const items = albumSheet.items || [];
+    if (!items.length) return;
+    try {
+      const btn = $("album-sheet-share-all");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "准备中…";
+      }
+      const files = [];
+      for (const it of items) {
+        let file = it.file;
+        if (!file && it.src) {
+          const res = await fetch(it.src, { headers: { Authorization: `Bearer ${token()}` } });
+          if (!res.ok) throw new Error(`第 ${it.index} 张加载失败`);
+          const blob = await res.blob();
+          const type = blob.type || "image/jpeg";
+          const ext = type.includes("png") ? "png" : "jpg";
+          file = new File([blob], `${String(it.index).padStart(2, "0")}.${ext}`, { type });
+          it.file = file;
+        }
+        if (file) files.push(file);
+      }
+      if (!files.length) throw new Error("没有可分享的图片");
+      if (btn) btn.textContent = "唤起分享…";
+      const shared = await shareAllFiles(files, albumSheet.plat || "toutiao");
+      if (shared === "ok") {
+        markPubStep(albumSheet.plat === "douyin" ? "douyin" : "toutiao", "images");
+        alert(`已分享 ${files.length} 张。请在系统里选相册/文件保存。`);
+        closeAlbumSheet();
+        return;
+      }
+      if (shared === "abort") return;
+      alert("系统不支持一次分享多张，请逐张长按大图保存，或点单张分享。");
+    } catch (e) {
+      alert(e.message || "分享失败");
+    } finally {
+      const btn = $("album-sheet-share-all");
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "一键分享全部到系统";
+      }
     }
   }
 
@@ -1461,9 +1606,18 @@
 
   $("btn-share-images").onclick = () => shareImagesFlow("toutiao");
   $("btn-share-images-dy").onclick = () => shareImagesFlow("douyin");
+  if ($("btn-album-sheet")) {
+    $("btn-album-sheet").onclick = () => openAlbumSheetFlow("toutiao");
+  }
+  if ($("btn-album-sheet-dy")) {
+    $("btn-album-sheet-dy").onclick = () => openAlbumSheetFlow("douyin");
+  }
 
   if ($("album-sheet-close")) {
     $("album-sheet-close").onclick = () => closeAlbumSheet();
+  }
+  if ($("album-sheet-share-all")) {
+    $("album-sheet-share-all").onclick = () => shareAllFromAlbumSheet();
   }
   if ($("album-sheet-done")) {
     $("album-sheet-done").onclick = () => {

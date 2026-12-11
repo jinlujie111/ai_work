@@ -1186,6 +1186,11 @@ button.danger {
   margin: 0 0 10px;
 }
 
+#album-sheet-share-all {
+  margin-bottom: 10px;
+  min-height: 44px;
+}
+
 .album-sheet__frame {
   position: relative;
   border-radius: 12px;
