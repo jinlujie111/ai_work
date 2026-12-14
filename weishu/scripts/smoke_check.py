@@ -170,6 +170,17 @@ def main() -> None:
         # 暖纸底：左上角不应是纯白
         sample = _PILCompose.open(out).convert("RGB").getpixel((20, 20))
         assert sample[0] > 240 and sample[2] < 250, sample
+    from app.compose import _fit_illustration_below_caption
+
+    portrait = _PILCompose.new("RGB", (1080, 1350), (210, 200, 190))
+    portrait.paste(_PILCompose.new("RGB", (1080, 180), (200, 40, 40)), (0, 0))
+    portrait.paste(_PILCompose.new("RGB", (1080, 180), (40, 40, 180)), (0, 1170))
+    fitted = _fit_illustration_below_caption(portrait, 1080, 864)
+    head_px = fitted.getpixel((540, 12))
+    foot_px = fitted.getpixel((540, 850))
+    assert head_px[0] > 160 and head_px[1] < 80, head_px
+    # 脚下的蓝条被裁掉，槽底应仍是身体，不是蓝条
+    assert foot_px[0] > foot_px[2], foot_px
     print("compose keyword accent ok")
 
     from app.image_gen import normalize_portrait_45

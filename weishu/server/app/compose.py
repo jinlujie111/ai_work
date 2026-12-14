@@ -552,6 +552,34 @@ def _trim_illustration_margins(img: Image.Image) -> Image.Image:
     return rgb.crop((left, top, right + 1, bottom + 1))
 
 
+def _fit_illustration_below_caption(
+    img: Image.Image,
+    canvas_w: int,
+    img_area_h: int,
+) -> Image.Image:
+    """铺满字下区域，并保住头顶。
+
+    旁白占掉上区后，插画比字下区域更高。居中裁会把脸切掉，所以只削顶部极窄一条，
+    其余高度从脚下裁。
+    """
+    iw, ih = img.size
+    if iw <= 0 or ih <= 0 or canvas_w <= 0 or img_area_h <= 0:
+        return img
+    scale = max(canvas_w / float(iw), img_area_h / float(ih))
+    nw = max(1, int(round(iw * scale)))
+    nh = max(1, int(round(ih * scale)))
+    resized = img.resize((nw, nh), Image.Resampling.LANCZOS)
+    left = max(0, (nw - canvas_w) // 2)
+    overflow_y = max(0, nh - img_area_h)
+    top = min(overflow_y, max(0, int(round(nh * 0.02))))
+    if top + img_area_h > nh:
+        top = max(0, nh - img_area_h)
+    fitted = resized.crop((left, top, left + canvas_w, top + img_area_h))
+    if fitted.size != (canvas_w, img_area_h):
+        fitted = fitted.resize((canvas_w, img_area_h), Image.Resampling.LANCZOS)
+    return fitted
+
+
 def compose_caption(
     src: Path,
     dest: Path,
@@ -559,9 +587,8 @@ def compose_caption(
     *,
     max_chars_per_line: int = 12,
 ) -> Path:
-    """上字下图：手写体大字居中；下半插画去留白后 cover 铺满。"""
+    """上字下图：手写体大字居中；下半插画保住头顶后铺满。"""
     img = _trim_illustration_margins(Image.open(src).convert("RGB"))
-    iw, ih = img.size
 
     canvas_w = 1080
     canvas_h = 1350
@@ -604,18 +631,10 @@ def compose_caption(
             )
             y += line_h
 
-    # 下半插画：cover 铺满整区；略放大裁掉画内奶油色墙边，避免仍像「浮卡」
+    # 下半插画铺满字下区域。头在画面上方，多出来的高度从脚下裁。
     img_area_h = max(1, canvas_h - text_area_h)
-    scale = max(canvas_w / float(iw), img_area_h / float(ih)) * 1.1
-    nw = max(1, int(round(iw * scale)))
-    nh = max(1, int(round(ih * scale)))
-    resized = img.resize((nw, nh), Image.Resampling.LANCZOS)
-    left = max(0, (nw - canvas_w) // 2)
-    top = max(0, (nh - img_area_h) // 2)
-    resized = resized.crop((left, top, left + canvas_w, top + img_area_h))
-    if resized.size != (canvas_w, img_area_h):
-        resized = resized.resize((canvas_w, img_area_h), Image.Resampling.LANCZOS)
-    canvas.paste(resized, (0, text_area_h))
+    fitted = _fit_illustration_below_caption(img, canvas_w, img_area_h)
+    canvas.paste(fitted, (0, text_area_h))
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(dest, format="JPEG", quality=92)
