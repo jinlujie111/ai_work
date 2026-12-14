@@ -274,7 +274,7 @@ async def generate_sequential_images(
             "n": min(12, len(scenes)),
             "size": size,
             "watermark": False,
-            "negative_prompt": prompt_sys.NEGATIVE_PROMPT,
+            "negative_prompt": prompt_sys.negative(),
         },
     }
     headers = {
@@ -553,7 +553,7 @@ async def _generate_openai_compat(
         mood=mood,
         composition=composition,
     )
-    from .prompts import CAST_CONTROL_PROMPT
+    from .prompts import cast_control
 
     full = final_prompt_override or packed["final_prompt"]
     existing_refs = [p for p in (ref_image_paths or []) if p.exists()]
@@ -561,7 +561,7 @@ async def _generate_openai_compat(
         has_lookbook = any(_is_lookbook_ref_path(p) for p in existing_refs)
         ref_note = (
             "【强约束·参考图】人物五官/发型/年龄/服装必须以参考图为准；"
-            f"{CAST_CONTROL_PROMPT}"
+            f"{cast_control()}"
         )
         if has_lookbook:
             ref_note += (
@@ -887,7 +887,7 @@ async def _generate_wan27_single(
             "size": size,
             "watermark": False,
             "thinking_mode": False,
-            "negative_prompt": prompt_sys.NEGATIVE_PROMPT,
+            "negative_prompt": prompt_sys.negative(),
         },
     }
     headers = {
@@ -955,7 +955,7 @@ async def _generate_wanx_legacy(
         "model": settings.resolve_wanx_model(),
         "input": {
             "prompt": full_prompt,
-            "negative_prompt": prompt_sys.NEGATIVE_PROMPT,
+            "negative_prompt": prompt_sys.negative(),
         },
         "parameters": {"size": size, "n": 1},
     }

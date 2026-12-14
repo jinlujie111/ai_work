@@ -1434,6 +1434,115 @@
   }
 
   // events
+  let promptItems = [];
+  let promptCurrent = "";
+  let promptSaved = "";
+
+  function promptDirty() {
+    const box = $("prompt-editor-text");
+    return !!box && box.value !== promptSaved;
+  }
+
+  function renderPromptList() {
+    const ul = $("prompt-list");
+    if (!ul) return;
+    ul.innerHTML = "";
+    let group = "";
+    promptItems.forEach((item) => {
+      if (item.group !== group) {
+        group = item.group;
+        const label = document.createElement("li");
+        label.className = "prompt-group";
+        label.textContent = group;
+        ul.appendChild(label);
+      }
+      const li = document.createElement("li");
+      li.className =
+        "prompt-item" +
+        (item.id === promptCurrent ? " active" : "") +
+        (item.customized ? " custom" : "");
+      li.textContent = item.title + (item.customized ? " · 已改" : "");
+      li.onclick = () => selectPrompt(item.id);
+      ul.appendChild(li);
+    });
+  }
+
+  function selectPrompt(id) {
+    if (id !== promptCurrent && promptDirty()) {
+      if (!confirm("这条还没保存，切换后会丢掉刚才的修改。")) return;
+    }
+    const item = promptItems.find((row) => row.id === id);
+    if (!item) return;
+    promptCurrent = id;
+    promptSaved = item.text || "";
+    $("prompt-editor-title").textContent = item.title;
+    $("prompt-editor-hint").textContent = item.hint || "";
+    $("prompt-editor-text").value = promptSaved;
+    $("prompt-status").textContent = item.customized ? "当前是你改过的版本" : "当前是默认";
+    renderPromptList();
+  }
+
+  async function openPromptDesk() {
+    const data = await api("/api/prompts/catalog");
+    promptItems = data.items || [];
+    promptCurrent = "";
+    promptSaved = "";
+    const dlg = $("prompt-desk");
+    if (dlg && !dlg.open) dlg.showModal();
+    if (promptItems[0]) selectPrompt(promptItems[0].id);
+    else renderPromptList();
+  }
+
+  $("btn-prompts").onclick = () => {
+    openPromptDesk().catch((e) => alert(e.message || String(e)));
+  };
+  $("prompt-desk-close").onclick = () => {
+    if (promptDirty() && !confirm("还有没保存的修改，关闭后会丢掉。")) return;
+    $("prompt-desk").close();
+  };
+  $("prompt-save").onclick = async () => {
+    if (!promptCurrent) return;
+    const text = $("prompt-editor-text").value;
+    try {
+      const saved = await api(`/api/prompts/${promptCurrent}`, {
+        method: "PUT",
+        body: JSON.stringify({ text }),
+      });
+      const item = promptItems.find((row) => row.id === promptCurrent);
+      if (item) {
+        item.text = saved.text || "";
+        item.customized = !!saved.customized;
+        promptSaved = item.text;
+        $("prompt-editor-text").value = item.text;
+      }
+      $("prompt-status").textContent = saved.customized
+        ? "已保存，下一轮生成生效"
+        : "已恢复成默认";
+      renderPromptList();
+    } catch (e) {
+      alert(e.message || String(e));
+    }
+  };
+  $("prompt-reset").onclick = async () => {
+    if (!promptCurrent) return;
+    if (!confirm("恢复成代码里的默认提示词？你改过的这一条会被清掉。")) return;
+    try {
+      const saved = await api(`/api/prompts/${promptCurrent}/reset`, { method: "POST" });
+      const item = promptItems.find((row) => row.id === promptCurrent);
+      if (item) {
+        item.text = saved.text || "";
+        item.default_text = saved.text || "";
+        item.customized = false;
+        promptSaved = item.text;
+        $("prompt-editor-text").value = item.text;
+      }
+      $("prompt-status").textContent = "已恢复默认";
+      renderPromptList();
+    } catch (e) {
+      alert(e.message || String(e));
+    }
+  };
+
   $("btn-token").onclick = openTokenDialog;
   $("btn-logout").onclick = async () => {
     try {

@@ -304,20 +304,20 @@ def main() -> None:
     )
     from app.publish_pack import cover_first_card_order
 
-    assert "中近景胸像" in _ensure_closeup_scene("本镜仅出现：成年我。坐在厨房看手指")
-    assert "撑满画面" in _ensure_closeup_scene("本镜仅出现：成年我。近景，坐在厨房")
-    cleaned = _ensure_closeup_scene("本镜仅出现：成年我。远景，全身站在厨房切菜")
-    assert "远景" not in cleaned and "全身站在" not in cleaned, cleaned
-    assert "中近景胸像" in cleaned
-    from app.prompts import CLOSEUP_LOCK_PROMPT, build_image_prompt
+    kept = _ensure_closeup_scene("本镜仅出现：成年我。远景，全身站在厨房切菜")
+    assert "远景" in kept and "全身站在" in kept, kept
+    assert "头与双肩撑满" not in kept
+    from app.prompts import SHOT_FOLLOW_PROMPT, NEGATIVE_PROMPT, build_image_prompt
 
     packed = build_image_prompt(
         characters="成年我｜约28｜灰夹克",
-        scene="本镜仅出现：成年我。握方向盘",
+        scene="本镜仅出现：成年我。中远景，站在老屋院子里",
     )
     fp = packed["final_prompt"]
-    assert fp.find(CLOSEUP_LOCK_PROMPT[:12]) < fp.find("具体场景描述")
-    assert "景别锁" in fp
+    assert fp.find(SHOT_FOLLOW_PROMPT[:8]) < fp.find("具体场景描述")
+    assert "景别锁" not in fp
+    assert "不要远景" not in NEGATIVE_PROMPT
+    assert "中近景胸像" not in fp
     assert validate_opening_caption("那是一个平常的夜晚") 
     assert validate_opening_caption("凌晨一点，我妈往包里塞水果") == []
     ordered = cover_first_card_order(

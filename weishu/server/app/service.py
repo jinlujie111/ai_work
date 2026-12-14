@@ -431,22 +431,10 @@ def _discard_stashed_scene_images(work_id: int) -> None:
 
 
 def _lookbook_prompt(characters: str) -> str:
-    from .prompts import BASE_STYLE_PROMPT, NEGATIVE_PROMPT
+    from .prompts import render_lookbook
 
     chars = (characters or "").strip() or "保持故事主要人物外貌一致"
-    n = max(1, len(_character_names(chars)))
-    return (
-        f"{BASE_STYLE_PROMPT}\n\n"
-        "绘本角色定妆设定图（character lookbook / 外貌身份证）。"
-        "浅色干净中性背景，左右横向一排站立，每人占独立格、间距清楚、不要重叠，"
-        f"共 {n} 人按定妆串从左到右顺序排列；半身或全身，面部清晰可辨。"
-        "服装发型年龄与定妆描述严格一致。"
-        "不要剧情动作、不要办公室/会议室等故事场景、画面不要文字或旁白。"
-        "此图仅供后续分镜借外貌，不是群戏构图。\n"
-        f"人物外观设定（从左到右）：{chars}\n"
-        "横向构图，宽大于高，适合裁切单人条。\n"
-        f"负面约束：{NEGATIVE_PROMPT}"
-    )
+    return render_lookbook(chars, max(1, len(_character_names(chars))))
 
 
 async def _generate_lookbook(work_id: int, characters: str) -> Path:

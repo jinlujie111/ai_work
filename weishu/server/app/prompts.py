@@ -14,7 +14,13 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
+
+# 旧版拆分镜写进每张场景里的强制近景句，出图时去掉，避免旧作品重画仍贴脸
+_LEGACY_CLOSEUP = re.compile(
+    r"中近景胸像特写，镜头极近，头与双肩撑满画面，人物占比六成以上，看不见双腿与全身[，,、]?"
+)
 
 # ---------------------------------------------------------------------------
 # 1. 固定基础风格（每次完整传入，不允许模型改写成其他风格）
@@ -57,8 +63,8 @@ DETAIL_CHARACTER = (
     "头发通过简单的手绘线条表现，服装具有普通家庭日常生活的特点。"
 )
 DETAIL_BACKGROUND = (
-    "背景表现：卧室、厨房、客厅、乡村院子、街道、学校、公司办公区等普通生活场景，"
-    "背景适当简化，但保留能够体现故事内容的关键物品。"
+    "背景表现：卧室、厨房、客厅、乡村院子、街道、学校、公司办公区等普通生活场景。"
+    "近景可少留背景；中景和远景要画出这个空间，并保留故事里的关键物品。"
 )
 DETAIL_LIGHT = (
     "光线表现：采用柔和自然的环境光，可以是清晨阳光、傍晚夕阳、夜晚室内灯光，"
@@ -86,11 +92,11 @@ DETAIL_BY_SCENE: list[tuple[tuple[str, ...], str]] = [
     ),
     (
         ("厨房", "柜子", "锅", "灶", "菜", "碗", "饼干", "铁皮盒"),
-        "背景补充：家常厨房或柜橱一角，保留柜门、铁皮盒、食品袋等关键道具，背景简化。",
+        "背景补充：家常厨房或柜橱。近景可只留灶台一角；中远景要能看出厨房空间，并保留柜门、铁皮盒、食品袋等关键道具。",
     ),
     (
         ("卧室", "床", "被窝", "枕头", "台灯"),
-        "背景补充：朴素卧室一角，床铺或床头柜清晰，背景简化。",
+        "背景补充：朴素卧室。近景可只留床头；中远景要能看出床铺和房间。",
     ),
     (
         ("客厅", "沙发", "电视", "茶几"),
@@ -102,15 +108,15 @@ DETAIL_BY_SCENE: list[tuple[tuple[str, ...], str]] = [
     ),
     (
         ("公司", "办公", "工位", "电脑", "写字楼"),
-        "背景补充：普通办公室或工位一角，简洁，不要科技感霓虹。",
+        "背景补充：普通办公室。近景可只留工位；中远景要能看出办公区，不要科技感霓虹。",
     ),
     (
         ("街道", "马路", "公交", "商店", "摊"),
-        "背景补充：日常街巷一角，招牌与人群弱化，突出主体。",
+        "背景补充：日常街巷。近景突出主体；中远景要能看出街道，招牌不必写清字。",
     ),
     (
         ("学校", "教室", "操场", "书包"),
-        "背景补充：校园日常一角，课桌或操场边缘即可，背景简化。",
+        "背景补充：校园。近景可只留课桌；中远景要能看出教室或操场。",
     ),
     (
         ("夜", "月光", "灯", "深夜"),
@@ -138,8 +144,6 @@ NEGATIVE_PROMPT = (
     "不要过度夸张的人物表情，不要不自然的人体比例，不要畸形的手指，"
     "不要多余肢体，不要重复人物，不要模糊的人物五官，"
     "不要把定妆设定图里的全员都画进本镜，不要无关路人凑热闹，不要未点名角色，"
-    "不要远景，不要全景，不要大场面，不要人物很小，不要全身站在画面中央的远摄，"
-    "不要大面积留白把人挤到角落，不要航拍俯视，不要广角把人拍得很远，"
     "不要水印，不要Logo，不要乱码，不要错误文字，不要英文文字，"
     "不要画面内出现任何字幕条、对话框或可读文字，"
     "不要把旁白里的切开水果画成饼干袋或整包零食，不要偷换场景关键道具。"
@@ -148,24 +152,64 @@ NEGATIVE_PROMPT = (
 # 带定妆/参考图出分镜时追加，抑制「全员 lookbook 塞进单镜」+ 抄全身站姿
 CAST_CONTROL_PROMPT = (
     "【出场硬约束】定妆/参考图只提供外貌（五官发型服装年龄），不是群像构图模板，"
-    "也不是站姿/景别模板：禁止照搬定妆图的全身并排、禁止把人画得很小。"
+    "也不是站姿/景别模板：禁止照搬定妆图的全身并排站姿。"
     "本镜只画「具体场景描述」里点名出场的人；未点名的角色一律不要画进画面，"
     "也不要擅自增加小孩、同事、路人等凑人数。静物/空镜则不要出现人物。"
-    "禁止换脸换装换年龄段；场景文案只改变姿势、表情、环境；景别必须按本镜「中近景胸像」执行。"
+    "禁止换脸换装换年龄段；场景文案改变姿势、表情、环境与景别。"
+    "景别、人物大小、空间距离按本镜场景描述执行，不要改成另一张脸部特写。"
 )
 
-# 景别锁：放在提示词靠前位置，权重高于长场景描写
-CLOSEUP_LOCK_PROMPT = (
-    "【景别锁·最高优先级】本镜是手机图文特写卡。"
-    "有人物时：必须中近景胸像（胸部以上），镜头极近，头与双肩撑满画面中上部，"
-    "人物占比约 60%～80%，背景只留一角环境暗示，禁止看见双腿/全身/大房间。"
-    "参考观感：副驾看司机、面对面看对方上半身。静物镜则物件特写占满画面。"
+# 景别跟随场景：不再锁死特写
+SHOT_FOLLOW_PROMPT = (
+    "【景别】按本镜「具体场景描述」里写的远景、中景、近景或特写来画，不要改景别。"
+    "该看到房间、院子、街道时，把空间画出来，人物可以站在环境里，不要每张都贴到脸上。"
+    "只有场景写明特写时，才让主体占满画面。"
 )
+
+STILL_SHOT_PROMPT = (
+    "【景别】本镜是静物或空镜：物件和它所在的空间按场景描述的距离来画，不要一律贴到镜头上。"
+)
+
+LOOKBOOK_TEMPLATE = (
+    "绘本角色定妆设定图（character lookbook / 外貌身份证）。"
+    "浅色干净中性背景，左右横向一排站立，每人占独立格、间距清楚、不要重叠，"
+    "共 {count} 人按定妆串从左到右顺序排列；半身或全身，面部清晰可辨。"
+    "服装发型年龄与定妆描述严格一致。"
+    "不要剧情动作、不要办公室/会议室等故事场景、画面不要文字或旁白。"
+    "此图仅供后续分镜借外貌，不是群戏构图。\n"
+    "人物外观设定（从左到右）：{characters}\n"
+    "横向构图，宽大于高，适合裁切单人条。"
+)
+
+
+def use(key: str, default: str) -> str:
+    from .prompt_store import resolve
+
+    return resolve(key, default)
+
+
+def negative() -> str:
+    return use("image_negative", NEGATIVE_PROMPT)
+
+
+def cast_control() -> str:
+    return use("image_cast", CAST_CONTROL_PROMPT)
+
+
+def render_lookbook(characters: str, count: int) -> str:
+    chars = (characters or "").strip() or "保持故事主要人物外貌一致"
+    n = max(1, int(count or 1))
+    body = use("lookbook", LOOKBOOK_TEMPLATE)
+    try:
+        body = body.format(count=n, characters=chars)
+    except (KeyError, IndexError, ValueError):
+        body = f"{body}\n共 {n} 人。人物外观设定：{chars}"
+    return f"{use('image_style', BASE_STYLE_PROMPT)}\n\n{body}\n\n负面约束：{negative()}"
 
 COMPOSITION_DEFAULT = (
     "构图与画面比例：竖构图 4:5（约 1080×1350）。"
-    "再次强调：人物胸像特写，头肩巨大、贴近镜头；禁止远景全身小人。"
-    "静物/空镜物件特写占画面大半。背景简洁弱化，米白纸张纹理底感。"
+    "景别跟随本镜场景：远景交代空间，中景看人与环境的关系，近景和特写只在故事需要时用。"
+    "不要整组都画成头肩撑满的超级近景。米白纸张纹理底感。"
 )
 
 
@@ -190,58 +234,60 @@ def build_image_prompt(
     max_chars: int = 4800,
 ) -> dict[str, Any]:
     """组合最终中文提示词，并拆分各层便于前端展示/编辑。"""
-    scene = (scene or "").strip()
+    scene = _LEGACY_CLOSEUP.sub("", (scene or "")).strip(" ，,")
     action = (action or "").strip()
     mood = (mood or "").strip()
     characters = (characters or "").strip()
-    composition = (composition or COMPOSITION_DEFAULT).strip()
+    style = use("image_style", BASE_STYLE_PROMPT)
+    shot = use("image_shot", SHOT_FOLLOW_PROMPT)
+    still_shot = use("image_shot_still", STILL_SHOT_PROMPT)
+    cast = use("image_cast", CAST_CONTROL_PROMPT)
+    comp_default = use("image_composition", COMPOSITION_DEFAULT)
+    neg = use("image_negative", NEGATIVE_PROMPT)
+    composition = (composition or comp_default).strip()
     still = bool(
         scene
         and (("无人物" in scene) or ("静物" in scene) or ("空镜" in scene))
     )
-    closeup_lock = (
-        "【景别锁·最高优先级】本镜为静物/空镜物件特写，主体占画面大半，背景弱化。"
-        if still
-        else CLOSEUP_LOCK_PROMPT
-    )
+    closeup_lock = still_shot if still else shot
 
     # 若旧数据把人物+场景揉在一条 scene 里，仍可工作
     details = select_detail_supplements(scene=scene, action=action or mood)
     detail_text = "\n".join(details)
 
-    # 顺序：风格 → 景别锁（靠前）→ 定妆 → 场景 → 出场 → 动作 → 构图复述 → 负面
-    parts: list[str] = [BASE_STYLE_PROMPT, closeup_lock, detail_text]
+    # 顺序：风格 → 景别（跟随场景）→ 定妆 → 场景 → 出场 → 动作 → 构图 → 负面
+    parts: list[str] = [style, closeup_lock, detail_text]
     if characters:
         parts.append(f"人物外观设定（本故事定妆，须保持一致）：{characters}")
     if scene:
         parts.append(f"具体场景描述：{scene}")
-        parts.append(CAST_CONTROL_PROMPT)
+        parts.append(cast)
     if action or mood:
         am = "；".join(x for x in (action, mood) if x)
         parts.append(f"人物动作与情绪：{am}")
     parts.append(composition)
     if include_negative:
-        parts.append(f"负面约束：{NEGATIVE_PROMPT}")
+        parts.append(f"负面约束：{neg}")
 
     final = "\n\n".join(parts).strip()
     if len(final) > max_chars:
-        # 优先保住风格 + 景别锁 + 场景 + 出场 + 负面
+        # 优先保住风格 + 景别 + 场景 + 出场 + 负面
         core = "\n\n".join(
             [
-                BASE_STYLE_PROMPT,
+                style,
                 closeup_lock,
                 f"人物外观设定：{characters}" if characters else "",
                 f"具体场景描述：{scene}" if scene else "",
-                CAST_CONTROL_PROMPT if scene else "",
+                cast if scene else "",
                 f"人物动作与情绪：{action or mood}" if (action or mood) else "",
                 composition,
-                f"负面约束：{NEGATIVE_PROMPT}" if include_negative else "",
+                f"负面约束：{neg}" if include_negative else "",
             ]
         )
         final = "\n\n".join(p for p in core.split("\n\n") if p).strip()[:max_chars]
 
     return {
-        "base_style": BASE_STYLE_PROMPT,
+        "base_style": style,
         "closeup_lock": closeup_lock,
         "detail_supplements": details,
         "detail_text": detail_text,
@@ -250,7 +296,7 @@ def build_image_prompt(
         "action": action,
         "mood": mood,
         "composition": composition,
-        "negative": NEGATIVE_PROMPT if include_negative else "",
+        "negative": neg if include_negative else "",
         "final_prompt": final,
     }
 
@@ -262,28 +308,33 @@ def build_sequential_prompt(
     max_chars: int = 4800,
 ) -> dict[str, Any]:
     """组图：共用基础风格/细节/负面，逐张只列场景。"""
+    style = use("image_style", BASE_STYLE_PROMPT)
+    shot = use("image_shot", SHOT_FOLLOW_PROMPT)
+    cast = use("image_cast", CAST_CONTROL_PROMPT)
+    comp = use("image_composition", COMPOSITION_DEFAULT)
+    neg = use("image_negative", NEGATIVE_PROMPT)
     details = select_detail_supplements(scene=" ".join(scenes[:3]))
     detail_text = "\n".join(details)
     lines = [
-        BASE_STYLE_PROMPT,
-        CLOSEUP_LOCK_PROMPT,
+        style,
+        shot,
         detail_text,
         f"人物外观设定（全组必须一致）：{characters or '保持主要人物外貌服装年龄一致'}",
         "父亲若出现：中年人，禁止白发苍苍老翁形象。",
-        CAST_CONTROL_PROMPT,
+        cast,
         f"请按顺序生成连贯组图共 {len(scenes)} 张，画风完全一致，画面内不要任何文字或字幕。"
-        "每张只画该张场景点名的人，勿全员出场；人物镜一律中近景胸像特写。",
-        COMPOSITION_DEFAULT,
+        "每张只画该张场景点名的人，勿全员出场；每张景别按该张场景描述，远近要有变化，禁止全部画成脸部特写。",
+        comp,
     ]
     for i, scene in enumerate(scenes, start=1):
-        lines.append(f"第{i}张场景：{(scene or '').strip()}")
-    lines.append(f"负面约束：{NEGATIVE_PROMPT}")
+        lines.append(f"第{i}张场景：{_LEGACY_CLOSEUP.sub('', scene or '').strip(' ，,')}")
+    lines.append(f"负面约束：{neg}")
     final = "\n\n".join(lines).strip()[:max_chars]
     return {
-        "base_style": BASE_STYLE_PROMPT,
+        "base_style": style,
         "detail_text": detail_text,
         "characters": characters,
-        "negative": NEGATIVE_PROMPT,
+        "negative": neg,
         "final_prompt": final,
         "scene_count": len(scenes),
     }

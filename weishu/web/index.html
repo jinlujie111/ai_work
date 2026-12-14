@@ -62,7 +62,8 @@
           </div>
         </div>
         <div class="stream-top-actions">
-          <button type="button" id="btn-stop" class="btn-stop" disabled title="通知服务端在下一检查点停止生成；已发出的上游请求可能仍计费">取消生成</button>
+          <button type="button" id="btn-prompts" class="icon-btn" title="改写故事、分镜和出图用的提示词">提示词</button>
+        <button type="button" id="btn-stop" class="btn-stop" disabled title="通知服务端在下一检查点停止生成；已发出的上游请求可能仍计费">取消生成</button>
           <button type="button" id="btn-rail-toggle" class="icon-btn mobile-only" aria-label="打开队列">队列</button>
           <button type="button" id="btn-aside-toggle" class="icon-btn mobile-only" aria-label="打开预览">预览</button>
         </div>
@@ -87,7 +88,7 @@
           <button type="button" class="mode-chip" data-mode="inspiration" role="tab" aria-selected="false">按灵感</button>
         </div>
         <div class="composer-panel" data-panel="random">
-          <p class="composer-hint">从亲情、怀旧日常里抽一个由头，写成一篇小故事。每次一篇。</p>
+          <p class="composer-hint">抽一个带冲突的由头：钱、选择、揭穿、当场对上。不要写成纯抒情。每次一篇。</p>
           <button type="button" id="btn-random" class="primary">随机生成一个小故事</button>
         </div>
         <div class="composer-panel hidden" data-panel="manual">
@@ -103,7 +104,7 @@
         </div>
         <div class="composer-panel hidden" data-panel="inspiration">
           <label class="sr-only" for="inspiration">灵感</label>
-          <textarea id="inspiration" rows="2" placeholder="例：凌晨一点，我妈往包里塞切好的水果…"></textarea>
+          <textarea id="inspiration" rows="2" placeholder="例：转账截图弹出来，我爸把手机扣在桌上…"></textarea>
           <button type="button" id="btn-create" class="primary">生成故事</button>
         </div>
       </footer>
@@ -211,6 +212,31 @@
     <button type="button" id="btn-regen-cards">整组分镜重来</button>
   </div>
 
+  <dialog id="prompt-desk" class="prompt-desk">
+    <header class="prompt-desk-head">
+      <div>
+        <h3>提示词</h3>
+        <p>保存后，下一轮写故事、拆分镜、出图用新的。恢复默认会回到代码里的原文。</p>
+      </div>
+      <button type="button" id="prompt-desk-close" class="ghost">关闭</button>
+    </header>
+    <div class="prompt-desk-body">
+      <ul id="prompt-list" class="prompt-list"></ul>
+      <div class="prompt-editor">
+        <div class="prompt-editor-head">
+          <strong id="prompt-editor-title">选择一条</strong>
+          <span id="prompt-editor-hint"></span>
+        </div>
+        <textarea id="prompt-editor-text" spellcheck="false"></textarea>
+        <div class="prompt-editor-actions">
+          <button type="button" id="prompt-save" class="primary">保存</button>
+          <button type="button" id="prompt-reset" class="ghost">恢复默认</button>
+          <span id="prompt-status"></span>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="prompt-dialog">
     <form method="dialog" id="prompt-form" class="prompt-form">
       <h3 id="prompt-title">出图提示词</h3>
@@ -236,6 +262,6 @@
   <!-- 兼容旧脚本若仍引用 token-dialog -->
   <dialog id="token-dialog" hidden></dialog>
 
-  <script src="./app.js?v=20261211-freeform-random"></script>
+  <script src="./app.js?v=20261214-prompt-desk"></script>
 </body>
 </html>
