@@ -590,8 +590,6 @@ body {
   border-top: 1px solid var(--border);
   font-size: 0.82rem;
   color: var(--ink-2);
-  max-height: 240px;
-  overflow: auto;
 }
 
 .step-body pre {

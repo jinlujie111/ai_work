@@ -559,8 +559,7 @@ def _fit_illustration_below_caption(
 ) -> Image.Image:
     """铺满字下区域，并保住头顶。
 
-    旁白占掉上区后，插画比字下区域更高。居中裁会把脸切掉，所以只削顶部极窄一条，
-    其余高度从脚下裁。
+    旁白占掉上区后，插画比字下区域更高。从顶部起铺，多出来的高度全部从脚下裁。
     """
     iw, ih = img.size
     if iw <= 0 or ih <= 0 or canvas_w <= 0 or img_area_h <= 0:
@@ -570,11 +569,8 @@ def _fit_illustration_below_caption(
     nh = max(1, int(round(ih * scale)))
     resized = img.resize((nw, nh), Image.Resampling.LANCZOS)
     left = max(0, (nw - canvas_w) // 2)
-    overflow_y = max(0, nh - img_area_h)
-    top = min(overflow_y, max(0, int(round(nh * 0.02))))
-    if top + img_area_h > nh:
-        top = max(0, nh - img_area_h)
-    fitted = resized.crop((left, top, left + canvas_w, top + img_area_h))
+    top = 0
+    fitted = resized.crop((left, top, min(left + canvas_w, nw), min(top + img_area_h, nh)))
     if fitted.size != (canvas_w, img_area_h):
         fitted = fitted.resize((canvas_w, img_area_h), Image.Resampling.LANCZOS)
     return fitted

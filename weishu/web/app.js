@@ -609,17 +609,20 @@
         })
         .join("");
 
-      const approval = needCards
+      const canRecompose = ["cards_ready", "cards_failed", "publish_ready", "done"].includes(s);
+      const approval = canRecompose
         ? `<div class="approval">
-            <h4>${s === "cards_failed" ? "部分失败 · 仍可处理" : "图文待审"}</h4>
-            <p><strong>要做什么</strong>：确认分镜后打包发布素材。<br/>
-            <strong>影响</strong>：通过后可复制文案并保存图片发头条。<br/>
-            <strong>凭什么</strong>：上方分镜条（成片优先）。</p>
+            <h4>${s === "cards_failed" ? "部分失败 · 仍可处理" : s === "cards_ready" ? "图文待审" : "分镜成片"}</h4>
             <div class="actions">
               <button type="button" class="ghost" data-act="recompose">补压旁白</button>
-              <button type="button" class="ghost" data-act="regen-cards">整组重来</button>
-              <button type="button" class="primary" data-act="approve-cards">图文通过，做发布包</button>
+              ${
+                needCards
+                  ? `<button type="button" class="ghost" data-act="regen-cards">整组重来</button>
+              <button type="button" class="primary" data-act="approve-cards">图文通过，做发布包</button>`
+                  : ""
+              }
             </div>
+            <p class="muted" data-recompose-note>补压只重贴旁白，不重新出图。点下去按钮会变成「正在压字」。</p>
           </div>`
         : "";
 
@@ -629,7 +632,7 @@
         label: needCards ? (s === "cards_failed" ? "出图部分失败" : "图文待审") : "分镜已就绪",
         meta: `${ready}/${cards.length} 张`,
         result: w.progress_message || "",
-        bodyHtml: `<div class="cards-strip">${strip}</div>${approval}`,
+        bodyHtml: `${approval}<div class="cards-strip">${strip}</div>`,
         open: true,
       });
       root.appendChild(step);
@@ -749,8 +752,19 @@
               alert(packed.progress_message);
             }
           } else if (act === "recompose") {
-            await api(`/api/works/${currentId}/cards/recompose`, { method: "POST" });
-            alert("旁白已重新压到图片上");
+            const prevLabel = btn.textContent;
+            btn.textContent = "正在压字…";
+            try {
+              const updated = await api(`/api/works/${currentId}/cards/recompose`, { method: "POST" });
+              btn.textContent = "已压上";
+              if (updated && updated.progress_message) {
+                const note = btn.closest(".approval") && btn.closest(".approval").querySelector("[data-recompose-note]");
+                if (note) note.textContent = updated.progress_message;
+              }
+            } catch (err) {
+              btn.textContent = prevLabel;
+              throw err;
+            }
           } else if (act === "regen-cards") {
             if (
               !confirm(

@@ -81,8 +81,8 @@ def normalize_portrait_45(
                     img = img.crop((left, 0, left + new_w, h))
                 else:
                     new_h = max(1, int(round(w / target_ratio)))
-                    top = max(0, (h - new_h) // 2)
-                    img = img.crop((0, top, w, top + new_h))
+                    # 头顶在画面上方，超高图从脚下裁，不居中切脸
+                    img = img.crop((0, 0, w, min(h, new_h)))
             if img.size != (target_w, target_h):
                 img = img.resize((target_w, target_h), Image.Resampling.LANCZOS)
             suffix = path.suffix.lower()

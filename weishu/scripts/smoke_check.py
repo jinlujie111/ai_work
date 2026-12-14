@@ -195,6 +195,14 @@ def main() -> None:
         _PILCompose.new("RGB", (1920, 1080), (200, 200, 200)).save(wide)
         normalize_portrait_45(wide)
         assert _PILCompose.open(wide).size == (1920, 1080)
+        tall = Path(td) / "tall.png"
+        tall_img = _PILCompose.new("RGB", (1080, 1920), (210, 200, 190))
+        tall_img.paste(_PILCompose.new("RGB", (1080, 80), (200, 40, 40)), (0, 0))
+        tall_img.save(tall)
+        normalize_portrait_45(tall)
+        kept = _PILCompose.open(tall)
+        assert kept.size == (1080, 1350), kept.size
+        assert kept.getpixel((540, 8))[0] > 160, kept.getpixel((540, 8))
     print("normalize portrait 4:5 ok")
 
     # OpenAPI 含 logout / media；且不再整目录挂载 works
