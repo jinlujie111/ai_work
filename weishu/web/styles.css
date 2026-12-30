@@ -735,8 +735,8 @@ body {
 .card-mini .ph {
   display: block;
   width: 100%;
-  aspect-ratio: 4 / 5;
-  object-fit: cover;
+  aspect-ratio: 3 / 4;
+  object-fit: contain;
   background: var(--panel-2);
 }
 
@@ -1000,8 +1000,8 @@ button.danger {
 
 .aside-card-grid img {
   width: 100%;
-  aspect-ratio: 4 / 5;
-  object-fit: cover;
+  aspect-ratio: 3 / 4;
+  object-fit: contain;
   display: block;
 }
 
@@ -1101,8 +1101,8 @@ button.danger {
 
 .publish-image-list .album-thumb img {
   width: 100%;
-  aspect-ratio: 4 / 5;
-  object-fit: cover;
+  aspect-ratio: 3 / 4;
+  object-fit: contain;
   display: block;
   pointer-events: auto;
   -webkit-touch-callout: default;

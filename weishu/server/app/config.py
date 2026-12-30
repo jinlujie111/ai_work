@@ -62,8 +62,8 @@ class Settings(BaseSettings):
     image_provider: str = "wanx"
     # 默认 wan2.7-image（标准档，非 pro）；见 https://mao88888.com/apidoc#model/wan2.7-image
     wanx_model: str = "wan2.7-image"
-    # 产品默认 1080*1350（4:5）。若 wan2.7 网关拒收像素尺寸，可改回 2K
-    wanx_size: str = "1080*1350"
+    # 产品默认 1080*1440（3:4）。若 wan2.7 网关拒收像素尺寸，可改回 2K
+    wanx_size: str = "1080*1440"
     dashscope_api_key: str = ""
     dashscope_base_url: str = "https://dashscope.aliyuncs.com/api/v1"
     # mao88888.com（或同协议聚合站）

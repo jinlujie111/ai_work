@@ -207,7 +207,7 @@ def render_lookbook(characters: str, count: int) -> str:
     return f"{use('image_style', BASE_STYLE_PROMPT)}\n\n{body}\n\n负面约束：{negative()}"
 
 COMPOSITION_DEFAULT = (
-    "构图与画面比例：竖构图 4:5（约 1080×1350）。"
+    "构图与画面比例：竖构图 3:4（约 1080×1440）。"
     "景别跟随本镜场景：远景交代空间，中景看人与环境的关系，近景和特写只在故事需要时用。"
     "不要整组都画成头肩撑满的超级近景。米白纸张纹理底感。"
 )
@@ -354,8 +354,8 @@ def default_templates() -> dict[str, Any]:
         "composition_default": COMPOSITION_DEFAULT,
         "image_params": {
             "width": 1080,
-            "height": 1350,
-            "ratio": "4:5",
+            "height": 1440,
+            "ratio": "3:4",
             "format": "PNG",
             "style": "怀旧手绘绘本",
             "color": "低饱和度",

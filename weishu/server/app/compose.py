@@ -290,7 +290,7 @@ def _layout_caption(
     canvas_h: int,
     draw: ImageDraw.ImageDraw,
 ) -> tuple[ImageFont.FreeTypeFont, int, int, int, int]:
-    """返回字体、字号、行距、文字区高度、左右边距。文楷大字，字区约 1/3。"""
+    """返回字体、字号、行距、文字区高度、左右边距。文楷大字，字区约 20%–30%。"""
     count = len(lines)
     # 字区压到约 1/3：字号略收，行距仍透气
     if count <= 2:
@@ -329,8 +329,14 @@ def _layout_caption(
     pad_top = max(26, int(font_size * 0.26))
     pad_bottom = max(20, int(font_size * 0.2))
     need_h = block_h + pad_top + pad_bottom
-    # 上区目标 ≤36%，给下半图更多高度
-    text_area_h = min(max(need_h, 240), int(canvas_h * 0.36))
+    # 3:4 画布：字区 20%–30%（290–430），下图 70%–80%（1000–1150）
+    text_min = max(290, int(round(canvas_h * 0.20)))
+    text_max = min(430, int(round(canvas_h * 0.30)))
+    text_max = min(text_max, max(text_min, canvas_h - 1000))
+    text_min = max(text_min, canvas_h - 1150)
+    if text_min > text_max:
+        text_min, text_max = text_max, text_min
+    text_area_h = min(max(need_h, text_min), text_max)
     if need_h > text_area_h and font_size > 50:
         while font_size > 50:
             line_gap = int(font_size * 0.36)
@@ -345,7 +351,7 @@ def _layout_caption(
         block_h = (font_size + line_gap) * count - line_gap
         pad_top = max(22, int(font_size * 0.22))
         pad_bottom = max(16, int(font_size * 0.16))
-        text_area_h = min(max(block_h + pad_top + pad_bottom, 240), int(canvas_h * 0.36))
+        text_area_h = min(max(block_h + pad_top + pad_bottom, text_min), text_max)
     return font, font_size, line_gap, text_area_h, side_pad
 
 
@@ -381,7 +387,7 @@ def _draw_line_spans(
 
 
 def _trim_illustration_margins(img: Image.Image) -> Image.Image:
-    """裁掉四周纸色留白与外框线，让下半区 cover 后左右贴边。"""
+    """只去掉贴边外框和很窄的空白纸边。吃不准就原图返回，避免切到头发或把场景裁成特写。"""
     rgb = img.convert("RGB")
     w, h = rgb.size
     if w < 32 or h < 32:
@@ -390,166 +396,198 @@ def _trim_illustration_margins(img: Image.Image) -> Image.Image:
     def _luma(px: tuple[int, int, int]) -> float:
         return (px[0] + px[1] + px[2]) / 3.0
 
-    # 全列/行统计深色占比（不要只采 step 网格，否则奇数边框线会被漏掉）
-    sample = 2
-    col_dark = [0.0] * w
-    row_dark = [0.0] * h
-    col_n = max(1, (h + sample - 1) // sample)
-    row_n = max(1, (w + sample - 1) // sample)
-    for y in range(0, h, sample):
-        for x in range(w):
-            if _luma(rgb.getpixel((x, y))) < 95:
-                col_dark[x] += 1.0
-    for x in range(0, w, sample):
-        for y in range(h):
-            if _luma(rgb.getpixel((x, y))) < 95:
-                row_dark[y] += 1.0
-    for x in range(w):
-        col_dark[x] /= col_n
-    for y in range(h):
-        row_dark[y] /= row_n
+    # 只允许裁很窄的一圈；超过就视为画面内容，宁可留纸边
+    max_trim = max(6, min(w, h) // 28)
 
-    def _skip_border_cluster(
-        dens: list[float],
-        *,
-        start_thresh: float,
-        keep_thresh: float,
-        reverse: bool = False,
-        max_span: int,
-        gap: int,
-    ) -> int | None:
-        """找到外框深线，并跳过紧贴的双层/三重描边，落到画内。"""
-        n = len(dens)
-        idxs = range(n - 1, -1, -1) if reverse else range(n)
-        start = None
-        for i in idxs:
-            if dens[i] >= start_thresh:
-                start = i
+    def _col_dark_ratio(x: int) -> float:
+        dark = 0
+        n = 0
+        for y in range(0, h, 2):
+            n += 1
+            if _luma(rgb.getpixel((x, y))) < 90:
+                dark += 1
+        return dark / max(1, n)
+
+    def _row_dark_ratio(y: int) -> float:
+        dark = 0
+        n = 0
+        for x in range(0, w, 2):
+            n += 1
+            if _luma(rgb.getpixel((x, y))) < 90:
+                dark += 1
+        return dark / max(1, n)
+
+    def _frame_inset(*, reverse: bool, axis: str) -> int:
+        """外框必须贴着画边；画面内部的深色轮廓线不算框。"""
+        length = w if axis == "x" else h
+        ratio_at = _col_dark_ratio if axis == "x" else _row_dark_ratio
+        edge = length - 1 if reverse else 0
+        near = length - 2 if reverse else 1
+        if ratio_at(edge) < 0.40 and ratio_at(near) < 0.40:
+            return 0
+        inset = 0
+        i = edge
+        while 0 <= i < length and inset < max_trim:
+            if ratio_at(i) < 0.22:
                 break
-        if start is None:
-            return None
-        i = start
-        span = 0
-        while 0 <= i < n and span < max_span:
-            if dens[i] >= keep_thresh:
-                i = i - 1 if reverse else i + 1
-                span += 1
-                continue
-            look = 0
-            j = i
-            found = False
-            while 0 <= j < n and look < gap:
-                if dens[j] >= keep_thresh:
-                    found = True
-                    break
-                j = j - 1 if reverse else j + 1
-                look += 1
-            if not found:
-                break
-            i = j
-            span += look
-        if reverse:
-            return max(0, i)
-        return min(n - 1, i)
+            inset += 1
+            i = i - 1 if reverse else i + 1
+        # 深色一直铺到上限：是头发/衣服贴边，不是细外框
+        if inset <= 0 or inset >= max_trim:
+            return 0
+        if not (0 <= i < length) or ratio_at(i) >= 0.22:
+            return 0
+        return inset
 
-    # 外框通常很窄；限制吞边宽度，避免把门洞竖线裁掉
-    edge_span = max(16, min(w, h) // 36)
-    edge_gap = max(3, min(w, h) // 160)
-    left = _skip_border_cluster(
-        col_dark,
-        start_thresh=0.28,
-        keep_thresh=0.14,
-        reverse=False,
-        max_span=edge_span,
-        gap=edge_gap,
-    )
-    right = _skip_border_cluster(
-        col_dark,
-        start_thresh=0.28,
-        keep_thresh=0.14,
-        reverse=True,
-        max_span=edge_span,
-        gap=edge_gap,
-    )
-    top = _skip_border_cluster(
-        row_dark,
-        start_thresh=0.16,
-        keep_thresh=0.12,
-        reverse=False,
-        max_span=edge_span,
-        gap=edge_gap,
-    )
-    bottom = _skip_border_cluster(
-        row_dark,
-        start_thresh=0.16,
-        keep_thresh=0.12,
-        reverse=True,
-        max_span=edge_span,
-        gap=edge_gap,
-    )
+    corners = [
+        rgb.getpixel((2, 2)),
+        rgb.getpixel((w - 3, 2)),
+        rgb.getpixel((2, h - 3)),
+        rgb.getpixel((w - 3, h - 3)),
+    ]
+    pr = sum(c[0] for c in corners) // 4
+    pg = sum(c[1] for c in corners) // 4
+    pb = sum(c[2] for c in corners) // 4
+    corners_are_paper = all(min(c) >= 200 for c in corners)
 
-    # 回退：非纸色密度（无清晰外框时）
-    if left is None or right is None or top is None or bottom is None or right - left < w * 0.35:
-        corners = [
-            rgb.getpixel((2, 2)),
-            rgb.getpixel((w - 3, 2)),
-            rgb.getpixel((2, h - 3)),
-            rgb.getpixel((w - 3, h - 3)),
-        ]
-        pr = sum(c[0] for c in corners) // 4
-        pg = sum(c[1] for c in corners) // 4
-        pb = sum(c[2] for c in corners) // 4
+    def _is_paper(px: tuple[int, int, int]) -> bool:
+        return (
+            abs(px[0] - pr) <= 18
+            and abs(px[1] - pg) <= 18
+            and abs(px[2] - pb) <= 18
+            and min(px) >= 205
+        )
 
-        def _is_paper(px: tuple[int, int, int]) -> bool:
-            return (
-                abs(px[0] - pr) <= 22
-                and abs(px[1] - pg) <= 22
-                and abs(px[2] - pb) <= 22
-                and min(px) >= 200
-            )
-
-        row_hits = [0] * h
-        col_hits = [0] * w
-        row_samples = [0] * h
-        col_samples = [0] * w
+    def _col_paper_ratio(x: int) -> float:
+        hit = 0
+        n = 0
         for y in range(0, h, 3):
-            for x in range(0, w, 3):
-                row_samples[y] += 1
-                col_samples[x] += 1
-                if not _is_paper(rgb.getpixel((x, y))):
-                    row_hits[y] += 1
-                    col_hits[x] += 1
+            n += 1
+            if _is_paper(rgb.getpixel((x, y))):
+                hit += 1
+        return hit / max(1, n)
 
-        def _first_content(hits: list[int], samples: list[int], reverse: bool = False) -> int | None:
-            idxs = range(len(hits) - 1, -1, -1) if reverse else range(len(hits))
-            for i in idxs:
-                s = samples[i]
-                if s > 0 and hits[i] / s >= 0.12:
-                    return i
-            return None
+    def _row_paper_ratio(y: int) -> float:
+        hit = 0
+        n = 0
+        for x in range(0, w, 3):
+            n += 1
+            if _is_paper(rgb.getpixel((x, y))):
+                hit += 1
+        return hit / max(1, n)
 
-        top = _first_content(row_hits, row_samples, False)
-        bottom = _first_content(row_hits, row_samples, True)
-        left = _first_content(col_hits, col_samples, False)
-        right = _first_content(col_hits, col_samples, True)
+    def _paper_inset(*, reverse: bool, axis: str) -> int:
+        if not corners_are_paper:
+            return 0
+        length = w if axis == "x" else h
+        ratio_at = _col_paper_ratio if axis == "x" else _row_paper_ratio
+        inset = 0
+        i = length - 1 if reverse else 0
+        while 0 <= i < length and inset < max_trim:
+            if ratio_at(i) < 0.92:
+                return inset
+            inset += 1
+            i = i - 1 if reverse else i + 1
+        # 窄边距上限内仍全是纸色：大块留白宁可留下，不继续往里裁
+        if 0 <= i < length and ratio_at(i) >= 0.92:
+            return 0
+        return inset
 
-    if top is None or bottom is None or left is None or right is None:
+    left = max(_frame_inset(reverse=False, axis="x"), _paper_inset(reverse=False, axis="x"))
+    right_cut = max(_frame_inset(reverse=True, axis="x"), _paper_inset(reverse=True, axis="x"))
+    top = max(_frame_inset(reverse=False, axis="y"), _paper_inset(reverse=False, axis="y"))
+    bottom_cut = max(_frame_inset(reverse=True, axis="y"), _paper_inset(reverse=True, axis="y"))
+
+    if left <= 1 and right_cut <= 1 and top <= 1 and bottom_cut <= 1:
         return rgb
-    if bottom <= top or right <= left:
+    if left > max_trim or right_cut > max_trim or top > max_trim or bottom_cut > max_trim:
         return rgb
 
-    # 再略向内收 1～2px，避免残线
-    inset = max(2, min(w, h) // 200)
-    left = min(left + inset, right - 8)
-    top = min(top + inset, bottom - 8)
-    right = max(right - inset, left + 8)
-    bottom = max(bottom - inset, top + 8)
-    cw, ch = right - left + 1, bottom - top + 1
-    if cw * ch < w * h * 0.16:
+    right = w - right_cut
+    bottom = h - bottom_cut
+    if right - left < int(w * 0.88) or bottom - top < int(h * 0.88):
         return rgb
-    if cw >= int(w * 0.97) and ch >= int(h * 0.97):
+    if (right - left) * (bottom - top) < w * h * 0.80:
         return rgb
-    return rgb.crop((left, top, right + 1, bottom + 1))
+    cropped = rgb.crop((left, top, right, bottom))
+    if cropped.size[0] < 32 or cropped.size[1] < 32:
+        return rgb
+    return cropped
+
+
+def _paper_rgb(img: Image.Image) -> tuple[int, int, int]:
+    w, h = img.size
+    samples = [
+        img.getpixel((1, 1)),
+        img.getpixel((w - 2, 1)),
+        img.getpixel((1, h - 2)),
+        img.getpixel((w - 2, h - 2)),
+    ]
+    return (
+        sum(p[0] for p in samples) // 4,
+        sum(p[1] for p in samples) // 4,
+        sum(p[2] for p in samples) // 4,
+    )
+
+
+def _is_near_paper(px: tuple[int, int, int], paper: tuple[int, int, int]) -> bool:
+    return (
+        abs(px[0] - paper[0]) <= 20
+        and abs(px[1] - paper[1]) <= 20
+        and abs(px[2] - paper[2]) <= 20
+        and min(px) >= 198
+    )
+
+
+def _cover_would_crop_heads(
+    img: Image.Image,
+    canvas_w: int,
+    img_area_h: int,
+) -> bool:
+    """cover 从顶部铺时，若左右裁切会切到上半区画意（头发/头顶），则视为不安全。"""
+    iw, ih = img.size
+    if iw <= 0 or ih <= 0:
+        return False
+    scale = max(canvas_w / float(iw), img_area_h / float(ih))
+    nw = max(1, int(round(iw * scale)))
+    nh = max(1, int(round(ih * scale)))
+    left = max(0, (nw - canvas_w) // 2)
+    # 只裁脚下时头顶还在
+    if left <= 1 and nw - canvas_w <= 2:
+        return False
+    src_left = int(round(left / scale))
+    src_right = int(round((left + canvas_w) / scale))
+    src_left = max(0, min(iw - 1, src_left))
+    src_right = max(src_left + 1, min(iw, src_right))
+    paper = _paper_rgb(img)
+    top_band = max(1, int(ih * 0.48))
+    step_x = max(1, iw // 180)
+    step_y = max(1, top_band // 80)
+    for y in range(0, top_band, step_y):
+        for x in range(0, src_left, step_x):
+            if not _is_near_paper(img.getpixel((x, y)), paper):
+                return True
+        for x in range(src_right, iw, step_x):
+            if not _is_near_paper(img.getpixel((x, y)), paper):
+                return True
+    return False
+
+
+def _contain_illustration(
+    img: Image.Image,
+    canvas_w: int,
+    img_area_h: int,
+) -> Image.Image:
+    """完整放入字下区域，顶对齐，避免切头。"""
+    iw, ih = img.size
+    scale = min(canvas_w / float(iw), img_area_h / float(ih))
+    nw = max(1, int(round(iw * scale)))
+    nh = max(1, int(round(ih * scale)))
+    resized = img.resize((nw, nh), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGB", (canvas_w, img_area_h), _PAPER)
+    left = max(0, (canvas_w - nw) // 2)
+    canvas.paste(resized, (left, 0))
+    return canvas
 
 
 def _fit_illustration_below_caption(
@@ -559,11 +597,14 @@ def _fit_illustration_below_caption(
 ) -> Image.Image:
     """铺满字下区域，并保住头顶。
 
-    旁白占掉上区后，插画比字下区域更高。从顶部起铺，多出来的高度全部从脚下裁。
+    旁白占掉上区后，优先从顶部 cover，多出来的高度从脚下裁。
+    若左右 cover 会切到头发或头顶，改为完整放入（contain）。
     """
     iw, ih = img.size
     if iw <= 0 or ih <= 0 or canvas_w <= 0 or img_area_h <= 0:
         return img
+    if _cover_would_crop_heads(img, canvas_w, img_area_h):
+        return _contain_illustration(img, canvas_w, img_area_h)
     scale = max(canvas_w / float(iw), img_area_h / float(ih))
     nw = max(1, int(round(iw * scale)))
     nh = max(1, int(round(ih * scale)))
@@ -572,7 +613,11 @@ def _fit_illustration_below_caption(
     top = 0
     fitted = resized.crop((left, top, min(left + canvas_w, nw), min(top + img_area_h, nh)))
     if fitted.size != (canvas_w, img_area_h):
-        fitted = fitted.resize((canvas_w, img_area_h), Image.Resampling.LANCZOS)
+        # 高度不够时顶对齐铺在纸底上，不拉伸切头
+        canvas = Image.new("RGB", (canvas_w, img_area_h), _PAPER)
+        paste_x = max(0, (canvas_w - fitted.size[0]) // 2)
+        canvas.paste(fitted, (paste_x, 0))
+        return canvas
     return fitted
 
 
@@ -587,7 +632,7 @@ def compose_caption(
     img = _trim_illustration_margins(Image.open(src).convert("RGB"))
 
     canvas_w = 1080
-    canvas_h = 1350
+    canvas_h = 1440
     canvas = Image.new("RGB", (canvas_w, canvas_h), _PAPER)
     draw = ImageDraw.Draw(canvas)
 
@@ -638,7 +683,7 @@ def compose_caption(
 
 
 def recompose_work_cards(work_id: int, cards: list[dict], work_root: Path) -> list[dict]:
-    """仅重压字，不重新出图；顺带把方图 raw 裁成 4:5。"""
+    """仅重压字，不重新出图；顺带把方图 raw 裁成 3:4。"""
     # 延迟导入，避免 compose ↔ image_gen 环依赖
     from .image_gen import normalize_portrait_45
 

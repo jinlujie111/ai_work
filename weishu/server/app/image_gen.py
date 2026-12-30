@@ -24,16 +24,16 @@ def uses_wan27(model: str | None = None) -> bool:
 
 
 def resolve_image_size() -> str:
-    """默认 1080*1350（4:5）。wan2.7 若只认 1K/2K 可由配置覆盖。"""
+    """默认 1080*1440（3:4）。wan2.7 若只认 1K/2K 可由配置覆盖。"""
     settings = get_settings()
     size = (settings.wanx_size or "").strip()
     if not size:
-        return "1080*1350"
+        return "1080*1440"
     return size
 
 
 def resolve_openai_size() -> str:
-    """OpenAI 兼容接口多用 1080x1350，把配置里的 * 换成 x。"""
+    """OpenAI 兼容接口多用 1080x1440，把配置里的 * 换成 x。"""
     size = resolve_image_size().replace("*", "x").replace("×", "x")
     # 部分网关只认 1K/2K
     upper = size.upper()
@@ -51,14 +51,97 @@ def _write_b64_image(b64: str, dest: Path) -> None:
     normalize_portrait_45(dest)
 
 
+def _content_bbox(img: Image.Image) -> tuple[int, int, int, int] | None:
+    """非纸色内容外接框；找不到则 None。"""
+    w, h = img.size
+    if w < 8 or h < 8:
+        return None
+    corners = [
+        img.getpixel((1, 1)),
+        img.getpixel((w - 2, 1)),
+        img.getpixel((1, h - 2)),
+        img.getpixel((w - 2, h - 2)),
+    ]
+    paper = (
+        sum(p[0] for p in corners) // 4,
+        sum(p[1] for p in corners) // 4,
+        sum(p[2] for p in corners) // 4,
+    )
+
+    def _is_paper(px: tuple[int, int, int]) -> bool:
+        return (
+            abs(px[0] - paper[0]) <= 20
+            and abs(px[1] - paper[1]) <= 20
+            and abs(px[2] - paper[2]) <= 20
+            and min(px) >= 198
+        )
+
+    min_x, min_y, max_x, max_y = w, h, -1, -1
+    step = 2
+    for y in range(0, h, step):
+        for x in range(0, w, step):
+            if not _is_paper(img.getpixel((x, y))):
+                if x < min_x:
+                    min_x = x
+                if y < min_y:
+                    min_y = y
+                if x > max_x:
+                    max_x = x
+                if y > max_y:
+                    max_y = y
+    if max_x < min_x or max_y < min_y:
+        return None
+    return min_x, min_y, max_x, max_y
+
+
+def _crop_width_keep_heads(img: Image.Image, new_w: int) -> Image.Image:
+    """横裁到目标宽：优先保住左右内容；裁切会切到头顶两侧时改为原图（由调用方垫成 3:4）。"""
+    w, h = img.size
+    new_w = max(1, min(w, new_w))
+    if new_w >= w:
+        return img
+    bbox = _content_bbox(img)
+    if bbox is None:
+        left = max(0, (w - new_w) // 2)
+        return img.crop((left, 0, left + new_w, h))
+    min_x, min_y, max_x, max_y = bbox
+    content_w = max_x - min_x + 1
+    if content_w > new_w:
+        # 内容比 3:4 窗口更宽，硬裁会切头
+        return img
+    # 内容能放进窗口：尽量保住顶部与两侧内容
+    left = min_x - max(0, (new_w - content_w) // 2)
+    left = max(0, min(left, w - new_w))
+    if left > min_x or left + new_w - 1 < max_x:
+        return img
+    return img.crop((left, 0, left + new_w, h))
+
+
+def _pad_to_ratio(img: Image.Image, target_ratio: float) -> Image.Image:
+    """把图完整放入目标比例画布，顶对齐，避免切头。"""
+    w, h = img.size
+    ratio = w / float(h)
+    if abs(ratio - target_ratio) <= 0.02:
+        return img
+    if ratio > target_ratio:
+        new_h = max(h, int(round(w / target_ratio)))
+        canvas = Image.new("RGB", (w, new_h), (252, 247, 238))
+        canvas.paste(img, (0, 0))
+        return canvas
+    new_w = max(w, int(round(h * target_ratio)))
+    canvas = Image.new("RGB", (new_w, h), (252, 247, 238))
+    canvas.paste(img, ((new_w - w) // 2, 0))
+    return canvas
+
+
 def normalize_portrait_45(
     path: Path,
     *,
     target_w: int = 1080,
-    target_h: int = 1350,
+    target_h: int = 1440,
 ) -> Path:
     """
-    网关常回 1:1 方图；分镜卡统一中心裁成 4:5 竖图。
+    网关常回 1:1 方图；分镜卡统一成 3:4 竖图。
     横图（定妆 lookbook）跳过，避免裁坏。
     """
     if not path.exists():
@@ -77,8 +160,11 @@ def normalize_portrait_45(
             if abs(ratio - target_ratio) > 0.02:
                 if ratio > target_ratio:
                     new_w = max(1, int(round(h * target_ratio)))
-                    left = max(0, (w - new_w) // 2)
-                    img = img.crop((left, 0, left + new_w, h))
+                    cropped = _crop_width_keep_heads(img, new_w)
+                    if cropped.size[0] == img.size[0]:
+                        img = _pad_to_ratio(img, target_ratio)
+                    else:
+                        img = cropped
                 else:
                     new_h = max(1, int(round(w / target_ratio)))
                     # 头顶在画面上方，超高图从脚下裁，不居中切脸
@@ -149,7 +235,7 @@ async def _download(url: str, dest: Path, *, attempts: int = 3) -> None:
                 except Exception as exc:  # noqa: BLE001
                     dest.unlink(missing_ok=True)
                     raise ImageGenError(f"下载文件无法作为图片打开: {exc}") from exc
-                # 分镜竖图：方图裁 4:5；横图 lookbook 会自动跳过
+                # 分镜竖图：方图裁/垫成 3:4；横图 lookbook 会自动跳过
                 normalize_portrait_45(dest)
                 return
         except Exception as exc:  # noqa: BLE001
@@ -418,13 +504,13 @@ async def generate_image(
 
 
 def _media_size() -> str:
-    """优先产品竖图 1080x1350（4:5）；仅配置成 1K/2K/4K 时用档位。"""
+    """优先产品竖图 1080x1440（3:4）；仅配置成 1K/2K/4K 时用档位。"""
     size = resolve_openai_size()
     upper = size.upper()
     if upper in {"1K", "2K", "4K"}:
         return upper
-    # 保持像素尺寸，让成片更接近抖音竖图；拒收时由调用方回退 1080x1350 / 2K
-    return size or "1080x1350"
+    # 保持像素尺寸；拒收时由调用方回退 1080x1440 / 2K，再本地归一成 3:4
+    return size or "1080x1440"
 
 
 def _extract_media_task_id(data: dict) -> str | None:
@@ -570,12 +656,12 @@ async def _generate_openai_compat(
             )
         full = f"{full}\n{ref_note}"
     size = (size_override or "").strip() or _media_size()
-    # 竖图产品默认强化 4:5；定妆横图不追加竖构图
+    # 竖图产品默认强化 3:4；定妆横图不追加竖构图
     if "x" in size.lower() and not size_override:
         try:
             w_s, h_s = size.lower().split("x", 1)
-            if int(h_s) > int(w_s) and "4:5" not in full and "竖构图" not in full:
-                full = f"{full}，竖构图4:5"
+            if int(h_s) > int(w_s) and "3:4" not in full and "竖构图" not in full:
+                full = f"{full}，竖构图3:4"
         except ValueError:
             pass
     full = _clip_prompt(full)
@@ -655,11 +741,11 @@ async def _generate_openai_compat(
             media_body = {"model": model, "params": params}
             resp = await client.post(media_url, headers=headers, json=media_body)
         if resp.status_code >= 400 and "x" in str(params.get("size") or "").lower():
-            # 定妆横图失败时再试竖图；分镜竖图先 1080x1350 再 2K
+            # 定妆横图失败时再试竖图；分镜竖图先 1080x1440 再 2K，不回退 4:5
             fallback_sizes = (
-                ["1080x1350", "2K"]
+                ["1080x1440", "2K"]
                 if not size_override
-                else ["1920x1080", "1080x1350", "2K"]
+                else ["1920x1080", "1080x1440", "2K"]
             )
             for alt in fallback_sizes:
                 if params.get("size") == alt:
@@ -987,7 +1073,7 @@ async def _generate_wanx_legacy(
 
 async def generate_placeholder(prompt: str, dest: Path, caption: str = "") -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    img = Image.new("RGB", (1080, 1350), (245, 236, 220))
+    img = Image.new("RGB", (1080, 1440), (245, 236, 220))
     from PIL import ImageDraw, ImageFont
 
     draw = ImageDraw.Draw(img)
@@ -1003,11 +1089,11 @@ async def generate_placeholder(prompt: str, dest: Path, caption: str = "") -> Pa
         except OSError:
             font = ImageFont.load_default()
             small = font
-    draw.rectangle((40, 40, 1040, 1310), outline=(180, 140, 100), width=4)
+    draw.rectangle((40, 40, 1040, 1400), outline=(180, 140, 100), width=4)
     text = (caption or prompt or "占位图")[:80]
-    draw.multiline_text((80, 560), f"[占位]\n{text}", fill=(90, 60, 40), font=font, spacing=8)
+    draw.multiline_text((80, 620), f"[占位]\n{text}", fill=(90, 60, 40), font=font, spacing=8)
     draw.text(
-        (80, 1220),
+        (80, 1310),
         "配置 MAO88888_API_KEY 或 DASHSCOPE_API_KEY 后可生成真图",
         fill=(120, 100, 80),
         font=small,

@@ -144,11 +144,13 @@ def main() -> None:
     print("placeholder font ok")
 
     from app.compose import (
+        _trim_illustration_margins,
         compose_caption,
         ensure_caption_marks,
         strip_caption_marks,
     )
     from PIL import Image as _PILCompose
+    from PIL import ImageDraw as _PILDraw
 
     assert strip_caption_marks("门口的**暖灯**还亮着") == "门口的暖灯还亮着"
     auto = ensure_caption_marks("昨晚切洋葱，刀一滑，指甲盖削掉一小块。")
@@ -167,20 +169,46 @@ def main() -> None:
             "昨晚**切洋葱**，刀一滑。你家药箱里，**还留着**那种创可贴吗？",
         )
         assert out.exists() and out.stat().st_size > 2000
+        composed = _PILCompose.open(out).convert("RGB")
+        assert composed.size == (1080, 1440), composed.size
         # 暖纸底：左上角不应是纯白
-        sample = _PILCompose.open(out).convert("RGB").getpixel((20, 20))
+        sample = composed.getpixel((20, 20))
         assert sample[0] > 240 and sample[2] < 250, sample
     from app.compose import _fit_illustration_below_caption
 
-    portrait = _PILCompose.new("RGB", (1080, 1350), (210, 200, 190))
+    portrait = _PILCompose.new("RGB", (1080, 1440), (210, 200, 190))
     portrait.paste(_PILCompose.new("RGB", (1080, 180), (200, 40, 40)), (0, 0))
-    portrait.paste(_PILCompose.new("RGB", (1080, 180), (40, 40, 180)), (0, 1170))
-    fitted = _fit_illustration_below_caption(portrait, 1080, 864)
+    portrait.paste(_PILCompose.new("RGB", (1080, 180), (40, 40, 180)), (0, 1260))
+    fitted = _fit_illustration_below_caption(portrait, 1080, 1080)
     head_px = fitted.getpixel((540, 12))
-    foot_px = fitted.getpixel((540, 850))
+    foot_px = fitted.getpixel((540, 1060))
     assert head_px[0] > 160 and head_px[1] < 80, head_px
     # 脚下的蓝条被裁掉，槽底应仍是身体，不是蓝条
     assert foot_px[0] > foot_px[2], foot_px
+
+    # 顶部标记：trim / compose 不得吃掉头顶
+    marker = _PILCompose.new("RGB", (900, 900), (236, 228, 210))
+    draw_m = _PILDraw.Draw(marker)
+    draw_m.rectangle((0, 0, 899, 28), fill=(200, 40, 40))
+    draw_m.rectangle((80, 80, 820, 820), outline=(40, 40, 40), width=6)
+    trimmed = _trim_illustration_margins(marker)
+    assert trimmed.getpixel((450, 8))[0] > 160, trimmed.getpixel((450, 8))
+    assert trimmed.size[0] >= 800 and trimmed.size[1] >= 800, trimmed.size
+    with tempfile.TemporaryDirectory() as td:
+        raw_m = Path(td) / "marker.png"
+        out_m = Path(td) / "marker.jpg"
+        marker.save(raw_m)
+        compose_caption(raw_m, out_m, "门口的灯还亮着。")
+        card = _PILCompose.open(out_m).convert("RGB")
+        assert card.size == (1080, 1440), card.size
+        # 字下插画顶部仍应看到红条
+        found_red = False
+        for y in range(290, 460):
+            px = card.getpixel((540, y))
+            if px[0] > 160 and px[1] < 90 and px[2] < 90:
+                found_red = True
+                break
+        assert found_red, "compose lost top marker"
     print("compose keyword accent ok")
 
     from app.image_gen import normalize_portrait_45
@@ -190,7 +218,7 @@ def main() -> None:
         _PILCompose.new("RGB", (2048, 2048), (180, 160, 140)).save(sq)
         normalize_portrait_45(sq)
         w, h = _PILCompose.open(sq).size
-        assert (w, h) == (1080, 1350), (w, h)
+        assert (w, h) == (1080, 1440), (w, h)
         wide = Path(td) / "lookbook.png"
         _PILCompose.new("RGB", (1920, 1080), (200, 200, 200)).save(wide)
         normalize_portrait_45(wide)
@@ -201,9 +229,17 @@ def main() -> None:
         tall_img.save(tall)
         normalize_portrait_45(tall)
         kept = _PILCompose.open(tall)
-        assert kept.size == (1080, 1350), kept.size
+        assert kept.size == (1080, 1440), kept.size
         assert kept.getpixel((540, 8))[0] > 160, kept.getpixel((540, 8))
-    print("normalize portrait 4:5 ok")
+        sq_top = Path(td) / "square_top.png"
+        sq_img = _PILCompose.new("RGB", (1024, 1024), (210, 200, 190))
+        sq_img.paste(_PILCompose.new("RGB", (1024, 60), (200, 40, 40)), (0, 0))
+        sq_img.save(sq_top)
+        normalize_portrait_45(sq_top)
+        kept_sq = _PILCompose.open(sq_top)
+        assert kept_sq.size == (1080, 1440), kept_sq.size
+        assert kept_sq.getpixel((540, 8))[0] > 160, kept_sq.getpixel((540, 8))
+    print("normalize portrait 3:4 ok")
 
     # OpenAPI 含 logout / media；且不再整目录挂载 works
     schema = app.openapi()

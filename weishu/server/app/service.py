@@ -698,7 +698,7 @@ async def _finalize_card_file(
     idx = int(card["index"])
     composed_path = cards_dir(work_id) / f"{idx:02d}.jpg"
     caption = str(card.get("caption") or "")
-    # 方图/畸比例 raw 统一裁成 4:5 再压字
+    # 方图/畸比例 raw 统一成 3:4 再压字
     image_gen.normalize_portrait_45(raw_path)
     compose_caption(raw_path, composed_path, caption)
     card["image_path"] = str(raw_path.relative_to(work_dir(work_id)).as_posix())
